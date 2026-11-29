@@ -1,7 +1,81 @@
 """Execution deterministe des actions simples - sans LLM."""
 import re
+import unicodedata
 
 from core.tool_guard import verifier_execution
+
+# Formes destructives (verbales ou nominales) reconnues ici.
+_VERBE_DESTRUCTIF_RE = re.compile(
+    r"\b(?:supprime|supprimer|suppression|efface|effacer|effacement|"
+    r"purge|purger|detruis|detruire|destruction|reinitialise|reinitialiser|"
+    r"vide|vidage|vider|ecrase|ecraser|rm|rmdir|"
+    r"nettoie|nettoyer|nettoyage|menage|"
+    r"delete|deletes|deleted|remove|removes|removed|erase|erases|"
+    r"wipe|wipes|trash|trashes|clean|cleanup)\b"
+)
+
+# Une negation ou une question ne doit jamais etre executee comme un ordre.
+_NEGATION_DESTRUCTIVE_RE = re.compile(
+    r"\bne\s+\w+\s+(?:pas|jamais)\b"
+    r"|\bn['\u2019]\s*\w+\s+(?:pas|jamais)\b"
+    r"|\bne\s+(?:pas|jamais)\s+\w+"
+    r"|\b(?:pas|jamais|sans|aucun|aucune)\s+\w+"
+    r"|\b(?:do\s+not|does\s+not|did\s+not|don['\u2019]?t|never|without|not)\s+\w+"
+)
+_INTERROGATIF_RE = re.compile(
+    r"^\s*(?:comment|pourquoi|peux[- ]tu|pouvez[- ]vous|est[- ]?ce que|"
+    r"que|quoi|quand|ou|qui|quel|quelle|quels|quelles|combien|"
+    r"sais[- ]tu|dis[- ]moi|explique|expliquer)\b|\?\s*$"
+)
+
+
+def _normaliser_demande(texte):
+    texte = unicodedata.normalize("NFKD", str(texte or "").lower())
+    texte = "".join(
+        caractere for caractere in texte
+        if not unicodedata.combining(caractere)
+    )
+    return " ".join(texte.split())
+
+
+def _instruction_destructive_explicite(objectif):
+    """Vrai uniquement pour un ordre de suppression clair et non nie."""
+    texte = _normaliser_demande(objectif)
+    if _INTERROGATIF_RE.search(texte):
+        return False
+    if _NEGATION_DESTRUCTIVE_RE.search(texte):
+        return False
+    return bool(_VERBE_DESTRUCTIF_RE.search(texte))
+
+
+def _refus_destructif(nom_outil, objectif, autorisation_destructive):
+    """Refus structure avant toute suppression non explicitement autorisee."""
+    if _instruction_destructive_explicite(objectif) and autorisation_destructive:
+        return None
+
+    if not _instruction_destructive_explicite(objectif):
+        raison = (
+            "Action destructive non executee : la demande n'est pas un ordre "
+            "explicite (question, negation ou formulation ambigue)."
+        )
+        statut = "instruction_non_explicite"
+    else:
+        raison = (
+            "Action destructive non executee : aucune autorisation "
+            "explicite n'a ete donnee."
+        )
+        statut = "autorisation_absente"
+
+    return {
+        "ok": False,
+        "refuse": True,
+        "autorisation_requise": statut == "autorisation_absente",
+        "outil": nom_outil,
+        "statut": statut,
+        "code": statut,
+        "erreur": raison,
+        "message": raison,
+    }
 
 
 # Liste explicite des outils que le chemin deterministe peut executer.
@@ -82,12 +156,18 @@ def _extraire_chemin(objectif, verbe):
     return None
 
 
-def tenter(objectif, agent=None, outils_autorises=None):
+def tenter(objectif, agent=None, outils_autorises=None,
+           autorisation_destructive=False):
     """Essaie d'executer l'objectif sans LLM. Retourne dict ou None.
 
     `outils_autorises` est obligatoire pour toute execution : None ou []
     refuse tous les outils. `agent`, lorsqu'il est fourni, doit posseder
     l'outil dans ses permissions declarees.
+
+    `autorisation_destructive` doit valoir True uniquement apres une
+    confirmation explicite de l'utilisateur pour CETTE action. Par defaut,
+    toute suppression est refusee : une question, une negation ou un mode
+    automatise ne peuvent jamais supprimer.
     """
     if not objectif or not isinstance(objectif, str):
         return None
@@ -141,6 +221,11 @@ def tenter(objectif, agent=None, outils_autorises=None):
     # 3. Supprimer fichier X
     chemin = _extraire_chemin(obj, "supprime|supprimer")
     if chemin:
+        refus = _refus_destructif(
+            "supprimer_fichier", obj, autorisation_destructive
+        )
+        if refus:
+            return refus
         refus = _refus_autorisation("supprimer_fichier", agent, outils_autorises)
         if refus:
             return refus
@@ -176,6 +261,11 @@ def tenter(objectif, agent=None, outils_autorises=None):
     m = re.search(r"supprime(?:r)?\s+(?:le\s+|un\s+)?dossier\s+([^\s]+)", obj, re.IGNORECASE)
     if m:
         chemin = m.group(1).strip("'\",.;")
+        refus = _refus_destructif(
+            "supprimer_dossier", obj, autorisation_destructive
+        )
+        if refus:
+            return refus
         refus = _refus_autorisation("supprimer_dossier", agent, outils_autorises)
         if refus:
             return refus

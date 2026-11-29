@@ -13,7 +13,11 @@ from core.outils_telephone import SCHEMAS_TELEPHONE, FONCTIONS_TELEPHONE, verifi
 from core.tools_schema import OUTILS, OUTILS_GEMINI, _convertir_outils_gemini, FONCTIONS_DISPONIBLES, OUTILS_LECTURE_SEULE
 from core.ai_providers import AIProvidersMixin
 from core.verifiers import VerifiersMixin
-from core.tool_guard import verifier_execution
+from core.tool_guard import (
+    OUTILS_EXECUTION_ARBITRAIRE,
+    execution_arbitraire_autorisee,
+    verifier_execution,
+)
 
 load_dotenv()
 
@@ -512,15 +516,32 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
         message = "".join(c for c in message if not unicodedata.combining(c))
         message = " ".join(message.split())
 
-        verbe = r"(?:supprime\w*|efface\w*|detru\w*|delete|remove)"
+        verbe = (
+            r"(?:supprime\w*|efface\w*|detru\w*|delete\w*|remove\w*|"
+            r"purge\w*|vider?|vide|nettoie\w*|nettoyer|nettoyage|menage|"
+            r"erase\w*|wipe\w*|trash\w*|clean\w*)"
+        )
         if not re.search(r"\b" + verbe + r"\b", message):
+            return False
+
+        # Une question ou une demande de conseil n'est pas un ordre :
+        # "comment supprimer X ?" ne doit jamais executer la suppression.
+        est_question = bool(
+            re.search(
+                r"^\s*(?:comment|pourquoi|peux[- ]tu|pouvez[- ]vous|"
+                r"est[- ]?ce que|sais[- ]tu|dis[- ]moi|explique|expliquer)\b",
+                message,
+            )
+        ) or message.rstrip().endswith("?")
+        if est_question:
             return False
 
         motifs_negation = (
             r"\bne\b.{0,100}\b" + verbe + r"\b",
             r"\bn['’]\s*" + verbe + r"\b",
-            r"\b(?:do not|don't|never)\s+" + verbe + r"\b",
-            r"\b(?:pas|jamais|plus)\s+" + verbe + r"\b",
+            r"\b(?:do not|does not|did not|don't|dont|never|without|not)\s+"
+            + verbe + r"\b",
+            r"\b(?:pas|jamais|plus|sans)\s+" + verbe + r"\b",
         )
         if any(re.search(motif, message) for motif in motifs_negation):
             return False
@@ -662,6 +683,38 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
                     "details": "Aucune suppression executee : autorisation absente.",
                 },
                 statut="suppression_non_autorisee",
+            )
+            self._enregistrer_resultat_outil(entree)
+            return resultat
+
+        # -----------------------------------------------------
+        # Protection centrale du code arbitraire : un script python peut
+        # contourner les protections lexicales (supprimer, ecrire, etc.).
+        # Une demande informative, interrogative ou negative ne l'obtient
+        # jamais, quel que soit le classement de la demande.
+        if (
+            nom_fonction in OUTILS_EXECUTION_ARBITRAIRE
+            and not execution_arbitraire_autorisee(
+                getattr(self, "_message_utilisateur_courant", "")
+            )
+        ):
+            resultat = (
+                "Execution de code bloquee : la demande ne contient pas "
+                "d'ordre explicite d'executer un programme nomme."
+            )
+            entree = self._normaliser_resultat_outil(
+                nom_fonction,
+                arguments,
+                resultat,
+                disponible=True,
+                autorise=False,
+                arguments_valides=False,
+                execute=False,
+                verification={
+                    "verifie": False,
+                    "details": "Aucune execution : demande non explicite.",
+                },
+                statut="execution_non_autorisee",
             )
             self._enregistrer_resultat_outil(entree)
             return resultat

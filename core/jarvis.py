@@ -1,6 +1,11 @@
+import hashlib
 import json
 import os
+import re
 import time
+import unicodedata
+
+from core import reasoning
 from core.agent_manager import AgentManager
 from core.command_manager import CommandManager
 from core.local_brain import LocalBrain
@@ -23,11 +28,60 @@ from core.voice_manager import VoiceManager
 from core.ai_engine import AIEngine
 from core.voice_loop import VoiceLoopMixin
 from core.startup import StartupMixin
-from core.tool_guard import filtrer_outils_pour_agent
+from core.tool_guard import (
+    OUTILS_EXECUTION_ARBITRAIRE,
+    filtrer_outils_pour_agent,
+)
 from core.contexte_ia import charger_contexte
 from core.paths import PROJECT_ROOT
 from core.reprise import sauvegarder_point
 from core.tools import _obtenir_nom_projet_actif, lire_etat_projets_taches
+
+
+# Seuls un "oui" ou un "je confirme" explicites autorisent une action
+# sensible. Les reponses ambiguës (ok, go, valide...) ne suffisent jamais.
+_CONFIRMATIONS = {"oui", "je confirme", "oui je confirme"}
+_CONFIRMATIONS_AMBIGUES = {
+    "ok", "okay", "go", "valide", "d accord", "vas y", "confirme",
+    "j autorise", "autorise", "c est bon", "oui oui", "dac", "entendu",
+}
+
+# Une confirmation ancienne n'est plus valable : la fenetre est courte.
+_DUREE_ATTENTE = 300.0
+
+# Outils qu'une demande d'information ne doit jamais recevoir.
+OUTILS_DESTRUCTIFS = frozenset({
+    "supprimer_fichier", "supprimer_dossier", "supprimer_tache",
+    "supprimer_projet",
+})
+
+
+def _empreinte_action(commande):
+    """Empreinte stable : lie la confirmation a UNE action precise."""
+    return hashlib.sha256(
+        _normaliser_reponse(commande).encode("utf-8")
+    ).hexdigest()
+_REFUS = {
+    "non", "non merci", "annule", "annuler", "stop", "arrete",
+    "laisse tomber", "pas maintenant", "surtout pas",
+}
+
+
+def _normaliser_reponse(texte):
+    texte = unicodedata.normalize("NFKD", str(texte or "").lower())
+    texte = "".join(
+        caractere for caractere in texte
+        if not unicodedata.combining(caractere)
+    )
+    return re.sub(r"[^a-z0-9 ]+", " ", texte).strip()
+
+
+def _est_confirmation(texte):
+    return _normaliser_reponse(texte) in _CONFIRMATIONS
+
+
+def _est_refus(texte):
+    return _normaliser_reponse(texte) in _REFUS
 
 
 class Jarvis(StartupMixin, VoiceLoopMixin):
@@ -72,6 +126,11 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         self.nom = self.config["nom"]
         self.version = self.config["version"]
 
+        # Etat d'autorisation propre a cette instance : jamais global.
+        self._action_en_attente = None
+        self._action_en_attente_levee = 0.0
+        self._action_en_attente_empreinte = ""
+
     def charger_config(self):
         chemin = PROJECT_ROOT / "config" / "settings.json"
 
@@ -80,7 +139,8 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
 
     def traiter_commande(self, commande, retourner_reponse=False,
                          activity_tracker=None, demande_id=None,
-                         agent_force=None, on_chunk=None):
+                         agent_force=None, on_chunk=None,
+                         _confirmation=False):
         def suivre(message, statut="information"):
             if activity_tracker is not None and demande_id is not None:
                 try:
@@ -93,10 +153,204 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         self.logger.enregistrer(f"Commande reçue : {commande}")
         suivre("Analyse de la demande", "en_cours")
 
+        # Autorisation prealable : une action sensible mise en attente ne
+        # s'execute qu'apres un "oui" ou un "je confirme" explicite. La
+        # creation d'une mission n'est PAS une autorisation, et une
+        # confirmation ne vaut que pour l'action exacte mémorisée.
+        attente = getattr(self, "_action_en_attente", None)
+        if attente:
+            levee = float(getattr(self, "_action_en_attente_levee", 0.0) or 0.0)
+            if levee and (time.time() - levee) > _DUREE_ATTENTE:
+                self._action_en_attente = None
+                self._action_en_attente_levee = 0.0
+                self._action_en_attente_empreinte = ""
+                self.logger.enregistrer(
+                    "[AUTORISATION] Action en attente expiree : "
+                    "aucune execution, nouvelle demande requise."
+                )
+                attente = None
+
+        if attente:
+            if _est_confirmation(commande):
+                empreinte = getattr(
+                    self, "_action_en_attente_empreinte", ""
+                )
+                if empreinte and empreinte == _empreinte_action(attente):
+                    self._action_en_attente = None
+                    self._action_en_attente_levee = 0.0
+                    self._action_en_attente_empreinte = ""
+                    self.logger.enregistrer(
+                        "[AUTORISATION] Action sensible confirmee."
+                    )
+                    return self.traiter_commande(
+                        attente,
+                        retourner_reponse=retourner_reponse,
+                        activity_tracker=activity_tracker,
+                        demande_id=demande_id,
+                        on_chunk=on_chunk,
+                        _confirmation=True,
+                    )
+                # Empreinte incoherente : ne jamais rejouer une autre action.
+                message = (
+                    "Confirmation invalide : elle ne correspond pas a "
+                    "l'action en attente. Aucune execution n'a eu lieu."
+                )
+                self._action_en_attente = None
+                self._action_en_attente_levee = 0.0
+                self._action_en_attente_empreinte = ""
+                print(message)
+                self.logger.enregistrer(
+                    "[AUTORISATION] Confirmation incoherente refusee."
+                )
+                if retourner_reponse:
+                    return message
+                return
+            if _est_refus(commande):
+                self._action_en_attente = None
+                self._action_en_attente_levee = 0.0
+                self._action_en_attente_empreinte = ""
+                message = (
+                    "Action sensible annulee. Aucune execution n'a eu lieu."
+                )
+                print(message)
+                self.logger.enregistrer(
+                    "[AUTORISATION] Action sensible annulee."
+                )
+                self.memory_manager.ajouter_echange(commande, message)
+                if retourner_reponse:
+                    return message
+                return
+            if _normaliser_reponse(commande) in _CONFIRMATIONS_AMBIGUES:
+                # "ok", "go" ou "valide" ne confirment jamais une action
+                # sensible ; l'attente reste ouverte pour un vrai "oui".
+                message = (
+                    "Reponse ambigue : l'action sensible reste en attente. "
+                    "Reponds 'oui' ou 'je confirme' pour autoriser, "
+                    "ou 'non' pour annuler."
+                )
+                print(message)
+                self.logger.enregistrer(
+                    "[AUTORISATION] Confirmation ambigue refusee."
+                )
+                if retourner_reponse:
+                    return message
+                return
+            # Message sans rapport : la demande en attente est abandonnee.
+            self._action_en_attente = None
+            self._action_en_attente_levee = 0.0
+            self._action_en_attente_empreinte = ""
+
+        # Securite avant TOUTE execution, y compris le chemin deterministe
+        # (qui sait deja supprimer un fichier) et le mode automatique
+        # (missions et sous-taches, sans interaction possible).
+        analyse_securite = {}
+        historique_recent = []
+        try:
+            if not agent_force:
+                historique_recent = self.memory_manager.obtenir_historique_recent(8)
+            analyse_securite = reasoning.analyser(
+                commande, historique_recent
+            )
+        except Exception as erreur:
+            # Echec du raisonnement : ne jamais laisser passer une
+            # commande sans controle. On demande l'autorisation.
+            print(
+                "[Raisonnement] Analyse de securite indisponible : "
+                f"{type(erreur).__name__}: {erreur}"
+            )
+            analyse_securite = {
+                "type": "action",
+                "validation_requise": True,
+                "destructif": True,
+                "risques": "inconnu",
+                "objectif_principal": commande,
+            }
+
+        destructif = bool(analyse_securite.get("destructif"))
+        # "ne vide pas le dossier", "sans supprimer de fichier" : une
+        # negation ne rend pas la demande inoffensive, elle interdit
+        # l'action. Le champ est donc branche sur les protections.
+        negation_destructive = bool(
+            analyse_securite.get("negation_destructive")
+        )
+        sensible = bool(analyse_securite.get("validation_requise")) or destructif
+        type_securite = analyse_securite.get("type")
+        demande_informative = type_securite in (
+            "question", "information", "conversation"
+        )
+        # Toute demande qui n'est pas un ordre positif de destruction reste
+        # en lecture seule pour les outils sensibles : ni suppression, ni
+        # execution de code arbitraire.
+        protection_sans_execution = (
+            destructif or negation_destructive or demande_informative
+        )
+
+        if agent_force:
+            # Aucune confirmation interactive n'existe ici : une action
+            # sensible est mise en attente, jamais executee, meme si un
+            # appelant simule une confirmation.
+            if sensible:
+                message = (
+                    "[Autorisation requise] Action sensible : "
+                    f"{analyse_securite.get('objectif_principal') or commande}. "
+                    "Aucune confirmation interactive n'est possible en mode "
+                    "automatise : action non executee, mise en attente "
+                    "d'une autorisation humaine."
+                )
+                print(message)
+                self.logger.enregistrer(
+                    "[AUTORISATION] Mode automatise : action sensible "
+                    "refusee sans execution."
+                )
+                if retourner_reponse:
+                    return message
+                return
+        else:
+            execution_immediate = (
+                type_securite == "action"
+                or (
+                    type_securite == "planification"
+                    and re.search(
+                        r"\b(?:execute|executer|lance|lancer)\b",
+                        _normaliser_reponse(commande),
+                    )
+                )
+            )
+            if (
+                execution_immediate
+                and analyse_securite.get("validation_requise")
+                and not _confirmation
+            ):
+                self._action_en_attente = commande
+                self._action_en_attente_levee = time.time()
+                self._action_en_attente_empreinte = _empreinte_action(commande)
+                message = (
+                    "[Autorisation requise] Action sensible : "
+                    f"{analyse_securite.get('objectif_principal') or commande}. "
+                    f"Risques : {analyse_securite.get('risques')}. "
+                    "Reponds 'oui' ou 'je confirme' pour autoriser, "
+                    "ou 'non' pour annuler."
+                )
+                print(message)
+                self.logger.enregistrer(
+                    "[AUTORISATION] Action sensible mise en attente."
+                )
+                self.memory_manager.ajouter_echange(commande, message)
+                if retourner_reponse:
+                    return message
+                return
+
         resultat = self.command_manager.traiter(commande)
 
         # Deterministe (0 LLM) : actions Android simples (torche, batterie, volume, wifi)
-        if "Commande inconnue" in resultat:
+        # Une demande d'information sur une suppression ne doit jamais
+        # atteindre le chemin qui sait supprimer.
+        # Le chemin deterministe refuse lui-meme une negation ou une
+        # question ; il reste donc atteint pour produire ce refus explicite
+        # plutot qu'une execution ("liste les fichiers" reste possible).
+        if "Commande inconnue" in resultat and not (
+            destructif and demande_informative
+        ):
             try:
                 from core import deterministic_actions
                 _outils_deterministes = deterministic_actions.OUTILS_DETERMINISTES
@@ -108,7 +362,20 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                     commande,
                     agent=agent_force,
                     outils_autorises=_outils_deterministes,
+                    autorisation_destructive=bool(_confirmation) and not agent_force,
                 )
+                if _det and _det.get("refuse"):
+                    _msg = _det.get("message") or _det.get("erreur") or (
+                        "Action refusee."
+                    )
+                    self.logger.enregistrer(
+                        f"[DETERMINISTE] Refus : {_det.get('statut')}"
+                    )
+                    self.memory_manager.ajouter_echange(commande, _msg)
+                    if retourner_reponse:
+                        return _msg
+                    print(_msg)
+                    return
                 if _det and _det.get("ok"):
                     _msg = _det.get("message", "OK")
                     self.logger.enregistrer(f"[DETERMINISTE] {_det.get('outil')}")
@@ -151,7 +418,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 try:
                     from core.mission_manager import MissionManager as _MM
                     _mm = _MM()
-                    _mission = _mm.creer_mission(nom=objectif, objectif="Cree par Jarvis via commande planifie", priorite="normale")
+                    _mission = _mm.creer_mission(nom=objectif, objectif=objectif, priorite="normale")
                     _mm.mettre_a_jour_statut(_mission["id"], "en_cours")
                     from core.mission_planner import planifier as _planifier
                     _plan = _planifier(_mission["id"])
@@ -184,12 +451,38 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 decision = {"agent": agent_force, "analyse": {"risques": "aucun"}, "outils_suggeres": []}
                 self.logger.enregistrer(f"[PERFORMANCE] Agent force : {agent_force}")
             else:
-                decision = self.decision_engine.decider(commande)
+                decision = self.decision_engine.decider(
+                    commande,
+                    historique_recent,
+                )
                 self.logger.enregistrer(
                     f"[PERFORMANCE] Choix de l'agent : {time.perf_counter() - debut_mesure:.2f} s"
                 )
+
+            # Clarification indispensable : ne jamais inventer une cible absente.
+            raisonnement = decision.get("raisonnement") or {}
+            if (
+                not agent_force
+                and raisonnement.get("clarification_necessaire")
+                and raisonnement.get("clarification")
+            ):
+                question = raisonnement["clarification"]
+                print(f"[Clarification] {question}")
+                self.logger.enregistrer("[CLARIFICATION] Demande ambigue.")
+                self.memory_manager.ajouter_echange(commande, question)
+                if retourner_reponse:
+                    return question
+                return
+
             agent = decision["agent"]
             analyse = decision["analyse"]
+
+            # Le raisonnement de securite peut avoir ete plus prudent que le
+            # routage local : conserver la validation demandee.
+            if analyse_securite.get("validation_requise"):
+                analyse["validation_requise"] = True
+                if analyse_securite.get("risques") in ("moyen", "eleve"):
+                    analyse["risques"] = analyse_securite["risques"]
 
             self.coordination_manager.preparer(decision, commande)
 
@@ -257,6 +550,15 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             # On applique une seconde fois les permissions de l'agent
             # avant de transmettre les outils à l'AIEngine.
             outils_suggeres = decision.get("outils_suggeres", [])
+            # Une demande d'information, interrogee ou niee ne recoit
+            # jamais les outils de suppression ni d'execution arbitraire,
+            # meme si le modele ou la decision les proposent.
+            if protection_sans_execution and not _confirmation:
+                outils_suggeres = [
+                    outil for outil in outils_suggeres
+                    if outil not in OUTILS_DESTRUCTIFS
+                    and outil not in OUTILS_EXECUTION_ARBITRAIRE
+                ]
             outils_autorises = filtrer_outils_pour_agent(
                 agent, outils_suggeres
             )

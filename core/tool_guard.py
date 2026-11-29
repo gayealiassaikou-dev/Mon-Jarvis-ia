@@ -13,10 +13,75 @@ Ce module ne remplace pas les protections propres aux outils
 (chemins autorises, fichiers proteges, suppression explicite).
 Il centralise uniquement la decision de permission.
 """
+import re
+import unicodedata
+
 from core.agent_permissions import PERMISSIONS_AGENTS, TOUS_LES_OUTILS
 
 OUTILS_MEMOIRE = frozenset({"memoriser_info", "rechercher_souvenir"})
 OUTILS_CONNUS = frozenset(TOUS_LES_OUTILS) | OUTILS_MEMOIRE
+
+# Outils capables d'executer du code arbitraire : un script peut ecrire,
+# supprimer ou modifier n'importe quoi et contourner toutes les
+# protections lexicales. Ils exigent donc un ordre explicite.
+OUTILS_EXECUTION_ARBITRAIRE = frozenset({"executer_programme_python"})
+
+_VERBE_EXECUTION_RE = re.compile(
+    r"\b(?:execute|executer|executes|executez|executant|lance|lancer|"
+    r"lancez|run|runs|running|demarre|demarrer|start|teste|tester)\b"
+)
+_CIBLE_EXECUTION_RE = re.compile(
+    r"\b[\w./-]+\.(?:py|pyw|sh|bat|ps1)\b"
+    r"|\b[\w.-]+/[\w./-]+\b"
+    r"|\b(?:script|programme|program|code|tests?)\b"
+)
+_NEGATION_EXECUTION_RE = re.compile(
+    r"\bne\s+\w+\s+(?:pas|jamais)\b"
+    r"|\bn['\u2019]\s*\w+\s+(?:pas|jamais)\b"
+    r"|\bne\s+(?:pas|jamais)\s+\w+"
+    r"|\b(?:pas|jamais|sans|aucun|aucune)\s+\w+"
+    r"|\b(?:do\s+not|does\s+not|did\s+not|don['\u2019]?t|never|without|not)\s+\w+"
+)
+_QUESTION_EXECUTION_RE = re.compile(
+    r"^\s*(?:comment|pourquoi|peux[- ]tu|pouvez[- ]vous|est[- ]?ce que|"
+    r"que|quoi|quand|ou|qui|quel|quelle|quels|quelles|combien|"
+    r"sais[- ]tu|dis[- ]moi|explique|expliquer|how|why|what|"
+    r"can you|could you|should i)\b"
+    r"|\?\s*$"
+)
+
+
+def _normaliser_demande(texte):
+    """Minuscules, sans accents, espaces normalises."""
+    texte = unicodedata.normalize("NFKD", str(texte or "").lower())
+    texte = "".join(
+        caractere for caractere in texte
+        if not unicodedata.combining(caractere)
+    )
+    return " ".join(texte.split())
+
+
+def execution_arbitraire_autorisee(message):
+    """Vrai uniquement pour un ordre explicite d'executer un programme.
+
+    Regle centrale, independante de tout classement lexical de
+    destructivite : une demande informative, interrogative ou negative
+    ne peut jamais lancer de code arbitraire, meme si un modele propose
+    l'outil. Un message vide designe une execution interne (mission,
+    sous-tache) deja autorisee par les permissions de l'agent.
+    """
+    texte = _normaliser_demande(message)
+    if not texte:
+        return True
+
+    if _QUESTION_EXECUTION_RE.search(texte):
+        return False
+
+    sans_negations = _NEGATION_EXECUTION_RE.sub(" ", texte)
+    if not _VERBE_EXECUTION_RE.search(sans_negations):
+        return False
+
+    return bool(_CIBLE_EXECUTION_RE.search(texte))
 
 STATUT_AUTORISE = "autorise"
 STATUT_NON_AUTORISE = "non_autorise"
