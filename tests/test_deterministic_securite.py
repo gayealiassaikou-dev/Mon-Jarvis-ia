@@ -128,11 +128,83 @@ class TestDeterministicSecurite(unittest.TestCase):
             f"supprime le fichier {cible}",
             agent="01_developpeur",
             outils_autorises=["supprimer_fichier"],
+            autorisation_destructive=True,
         )
 
         self.assertTrue(resultat["ok"])
         self.assertEqual(resultat["outil"], "supprimer_fichier")
         self.assertFalse(os.path.exists(cible))
+
+    def test_suppression_sans_autorisation_refusee(self):
+        cible = self.chemin("a_garder.txt")
+        with open(cible, "w", encoding="utf-8") as fichier:
+            fichier.write("garder")
+
+        resultat = tenter(
+            f"supprime le fichier {cible}",
+            agent="01_developpeur",
+            outils_autorises=["supprimer_fichier"],
+        )
+
+        self.assertFalse(resultat["ok"])
+        self.assertTrue(resultat["refuse"])
+        self.assertEqual(resultat["statut"], "autorisation_absente")
+        self.assertTrue(os.path.exists(cible))
+
+    def test_question_de_suppression_refusee(self):
+        cible = self.chemin("question.txt")
+        with open(cible, "w", encoding="utf-8") as fichier:
+            fichier.write("garder")
+
+        for demande in (
+            f"comment supprimer le fichier {cible} ?",
+            f"peux-tu supprimer le fichier {cible} ?",
+        ):
+            with self.subTest(demande=demande):
+                resultat = tenter(
+                    demande,
+                    agent="01_developpeur",
+                    outils_autorises=["supprimer_fichier"],
+                    autorisation_destructive=True,
+                )
+
+                self.assertFalse(resultat["ok"])
+                self.assertTrue(resultat["refuse"])
+                self.assertEqual(
+                    resultat["statut"], "instruction_non_explicite"
+                )
+                self.assertTrue(os.path.exists(cible))
+
+    def test_negation_de_suppression_refusee(self):
+        cible = self.chemin("negation.txt")
+        with open(cible, "w", encoding="utf-8") as fichier:
+            fichier.write("garder")
+
+        resultat = tenter(
+            f"supprime le fichier {cible} sans supprimer le dossier build",
+            agent="01_developpeur",
+            outils_autorises=["supprimer_fichier"],
+            autorisation_destructive=True,
+        )
+
+        self.assertFalse(resultat["ok"])
+        self.assertTrue(resultat["refuse"])
+        self.assertEqual(resultat["statut"], "instruction_non_explicite")
+        self.assertTrue(os.path.exists(cible))
+
+    def test_suppression_dossier_sans_autorisation_refusee(self):
+        cible = self.chemin("dossier_garde")
+        os.makedirs(cible)
+
+        resultat = tenter(
+            f"supprime le dossier {cible}",
+            agent="01_developpeur",
+            outils_autorises=["supprimer_dossier"],
+        )
+
+        self.assertFalse(resultat["ok"])
+        self.assertTrue(resultat["refuse"])
+        self.assertTrue(os.path.isdir(cible))
 
     def test_lecture_autorisee_securite(self):
         cible = self.chemin("lisible.txt")

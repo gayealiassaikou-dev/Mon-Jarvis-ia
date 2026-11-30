@@ -412,7 +412,26 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                 st["objectif"],
                 agent=st["agent"],
                 outils_autorises=_outils_deterministes,
+                # Mode automatise : aucune confirmation humaine possible.
+                autorisation_destructive=False,
             )
+            if det and det.get("refuse"):
+                # Une action destructive non autorisee n'est ni rejouee ni
+                # transmise au LLM : la sous-tache est bloquee, en attente
+                # d'une autorisation humaine.
+                _refus_msg = det.get("message") or "Action refusee."
+                print(f"[SECURITE] {st['id']} : {_refus_msg}")
+                mm.mettre_a_jour_sous_tache(
+                    mission_id, st["id"], "bloquee", resultat=str(_refus_msg)[:500]
+                )
+                mm.mettre_a_jour_statut(mission_id, "bloquee")
+                return {
+                    "ok": False,
+                    "statut": "bloquee",
+                    "etapes": etapes + 1,
+                    "echec_sur": st["id"],
+                    "autorisation_requise": True,
+                }
             if det and det.get("ok"):
                 reponse = det.get("message", "OK")
                 nouveaux_outils = [{"outil": det.get("outil"), "statut": "succes", "execute": True}]
@@ -465,6 +484,8 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                 "attendre votre confirmation", "j'attends votre confirmation",
                 "en attente de confirmation", "avant d'agir",
                 "je peux :", "je peux\u00a0:",
+                "autorisation requise", "action sensible",
+                "en attente d'une autorisation",
             ]
             # Si l'objectif demande une action concrete, la reponse doit contenir
             # une preuve d'action (pas juste du texte theorique)
@@ -625,8 +646,19 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                     _solutions = _learning_retry.conseils_pour(st["objectif"])
                     if _solutions and "SOLUTION passee" in _solutions:
                         print(f"[Apprentissage] Solution trouvee pour {st['id']}, retry intelligent...")
+                        # Reviser la strategie avant de rejouer : ne jamais
+                        # repeter la meme tentative a l'identique.
+                        try:
+                            from core import reasoning as _raisonnement
+                            _revision = _raisonnement.reviser_strategie(
+                                _raisonnement.analyser(st["objectif"]),
+                                str(reponse),
+                            )
+                        except Exception:
+                            _revision = ""
                         _objectif_retry = (
                             st["objectif"]
+                            + (("\n\n" + _revision) if _revision else "")
                             + "\n\nVoici une solution qui a deja fonctionne pour un objectif similaire :"
                             + _solutions
                             + "\n\nApplique cette solution directement avec un outil."

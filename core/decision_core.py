@@ -1,30 +1,30 @@
 """Moteur de decision principal - extrait de decision_engine.py."""
 import json
+from core import reasoning
 from core.agent_permissions import filtrer_outils
 
 
 class DecisionCoreMixin:
     """Mixin fournissant decider() - le coeur du routage."""
 
-    def decider(self, demande):
+    def decider(self, demande, historique=None):
         liste_agents = list(self.agent_manager.agents.keys())
+        try:
+            analyse_raisonnement = reasoning.analyser(demande, historique)
+        except Exception as erreur:
+            # Ne jamais perdre silencieusement l'analyse : sans ce journal,
+            # une regression du raisonnement rendrait les decisions aveugles
+            # sans aucune trace.
+            print(
+                "[Raisonnement] Analyse indisponible : "
+                f"{type(erreur).__name__}: {erreur}"
+            )
+            analyse_raisonnement = {}
         decision_locale = self._decision_locale(demande, liste_agents)
         if decision_locale is not None:
             print("[DecisionEngine] Choix local de l'agent (sans IA) : "
                   f"{decision_locale['agent']}")
             return decision_locale
-
-        defaut = {
-            "agent": "00_directeur_ia",
-            "complexite": "simple",
-            "analyse": {
-                "difficulte": "moyenne",
-                "risques": "faible",
-                "validation_requise": False,
-                "resume": demande
-            },
-            "outils_suggeres": []
-        }
 
         catalogue_outils = self._construire_catalogue_outils()
         catalogue_agents = self._construire_catalogue_agents(liste_agents)
@@ -99,6 +99,10 @@ class DecisionCoreMixin:
             "indicatif uniquement ; la demande originale reste prioritaire "
             "et les permissions ne changent jamais) :\n"
             f"{contexte_argot}\n\n"
+
+            "Analyse preliminaire deterministe (indicative ; elle ne "
+            "remplace ni ton jugement ni les permissions) :\n"
+            f"{reasoning.formater_pour_prompt(analyse_raisonnement)}\n\n"
 
             "Outils disponibles et leurs fonctions :\n"
             f"{catalogue_outils}\n\n"
@@ -284,28 +288,55 @@ class DecisionCoreMixin:
                     "Incohérence détectée entre l'agent choisi et les outils."
                 )
 
+            analyse_finale = {
+                "difficulte": data.get("difficulte", "moyenne"),
+                "risques": data.get("risques", "faible"),
+                "validation_requise": data.get(
+                    "validation_requise", False
+                ),
+                "resume": data.get("resume", demande),
+            }
+
+            # Le raisonnement deterministe ne peut que RENFORCER la prudence :
+            # il n'accorde jamais de permission et ne change jamais l'agent.
+            incoherences = reasoning.verifier_coherence(
+                analyse_raisonnement,
+                {
+                    "agent": agent,
+                    "complexite": complexite,
+                    "analyse": analyse_finale,
+                },
+            )
+            for probleme in incoherences:
+                print(f"[Raisonnement] Coherence : {probleme}")
+
+            if analyse_raisonnement.get("validation_requise"):
+                analyse_finale["validation_requise"] = True
+                if analyse_raisonnement.get("risques") in ("moyen", "eleve"):
+                    analyse_finale["risques"] = analyse_raisonnement["risques"]
+
+            if len(analyse_raisonnement.get("objectifs") or []) >= 2:
+                complexite = "complexe"
+
             return {
                 "agent": agent,
                 "complexite": complexite,
-                "analyse": {
-                    "difficulte": data.get(
-                        "difficulte",
-                        "moyenne"
+                "analyse": analyse_finale,
+                "outils_suggeres": outils,
+                "raisonnement": {
+                    "type": analyse_raisonnement.get("type"),
+                    "objectifs": analyse_raisonnement.get("objectifs", []),
+                    "contraintes": analyse_raisonnement.get("contraintes", []),
+                    "informations_manquantes": analyse_raisonnement.get(
+                        "informations_manquantes", []
                     ),
-                    "risques": data.get(
-                        "risques",
-                        "faible"
+                    "clarification_necessaire": analyse_raisonnement.get(
+                        "clarification_necessaire", False
                     ),
-                    "validation_requise": data.get(
-                        "validation_requise",
-                        False
-                    ),
-                    "resume": data.get(
-                        "resume",
-                        demande
-                    )
+                    "clarification": analyse_raisonnement.get("clarification"),
+                    "strategie": analyse_raisonnement.get("strategie", []),
+                    "coherence": incoherences,
                 },
-                "outils_suggeres": outils
             }
 
         except Exception as erreur:
@@ -314,5 +345,96 @@ class DecisionCoreMixin:
                 f"{type(erreur).__name__}: {erreur}"
             )
 
-            return defaut
+            return self._decision_raisonnee(
+                demande, analyse_raisonnement, type(erreur).__name__
+            )
+
+    def _decision_raisonnee(self, demande, analyse, raison="indisponible"):
+        """Decision de secours construite par le raisonnement deterministe.
+
+        Remplace l'ancien defaut aveugle (directeur, simple, aucun outil)
+        lorsque le LLM est indisponible ou renvoie une reponse inexploitable.
+        Le choix reste soumis aux permissions reelles de l'agent.
+        """
+        import unicodedata
+
+        analyse = analyse if isinstance(analyse, dict) else {}
+
+        try:
+            liste_agents = list(self.agent_manager.agents.keys())
+        except Exception:
+            liste_agents = []
+
+        agent = analyse.get("agent_recommande")
+        if agent not in liste_agents:
+            agent = (
+                "00_directeur_ia"
+                if ("00_directeur_ia" in liste_agents or not liste_agents)
+                else liste_agents[0]
+            )
+
+        texte = unicodedata.normalize("NFKD", str(demande or "").casefold())
+        texte = "".join(
+            caractere for caractere in texte
+            if not unicodedata.combining(caractere)
+        )
+
+        type_demande = analyse.get("type")
+        outils = []
+        if "github" in texte:
+            outils.append("github_lister_repos")
+        if (
+            type_demande in ("action", "planification")
+            and any(mot in texte for mot in ("python", "script", "programme"))
+        ):
+            outils.append("executer_programme_python")
+        if type_demande == "action" and any(
+            mot in texte for mot in ("supprime", "supprimer", "efface")
+        ):
+            outils.append("supprimer_fichier")
+        if agent == "03_recherche":
+            outils.append("rechercher_web")
+        if agent == "08_testeur_ia":
+            outils.append("executer_tests_python")
+
+        outils_disponibles = list(getattr(self, "outils_disponibles", []) or [])
+        outils = [
+            outil for outil in dict.fromkeys(outils)
+            if outil in outils_disponibles
+        ]
+        outils = filtrer_outils(agent, outils)
+
+        return {
+            "agent": agent,
+            "complexite": analyse.get("complexite", "simple"),
+            "analyse": {
+                "difficulte": analyse.get("difficulte", "moyenne"),
+                "risques": analyse.get("risques", "faible"),
+                "validation_requise": bool(
+                    analyse.get("validation_requise", False)
+                ),
+                "resume": analyse.get("resume", demande),
+            },
+            "outils_suggeres": outils,
+            "decision_raisonnee": True,
+            "raison_decision": (
+                "LLM indisponible ("
+                f"{raison}"
+                ") : decision locale motivee par le raisonnement."
+            ),
+            "raisonnement": {
+                "type": type_demande,
+                "objectifs": analyse.get("objectifs", []),
+                "contraintes": analyse.get("contraintes", []),
+                "informations_manquantes": analyse.get(
+                    "informations_manquantes", []
+                ),
+                "clarification_necessaire": analyse.get(
+                    "clarification_necessaire", False
+                ),
+                "clarification": analyse.get("clarification"),
+                "strategie": analyse.get("strategie", []),
+                "coherence": [],
+            },
+        }
 

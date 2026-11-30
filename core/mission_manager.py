@@ -3,7 +3,7 @@ import os
 import uuid
 from datetime import datetime
 
-from core import chemins
+from core import chemins, reasoning
 
 CHEMIN_MISSIONS = chemins.chemin_missions()
 
@@ -290,6 +290,37 @@ class MissionManager:
             nom = str(m.get("nom", "")).lower()
             if any(d in nom for d in MOTS_DANGEREUX):
                 continue
+
+            # Une mission destructive ne doit jamais etre rejouee
+            # automatiquement : elle exige une nouvelle autorisation.
+            # L'objectif peut etre un texte factice ("Declenche par trigger")
+            # : le nom porte alors la vraie commande, les deux sont analyses.
+            textes = [
+                str(m.get("objectif") or ""),
+                str(m.get("nom") or ""),
+            ]
+            try:
+                dangereuse = False
+                for texte in textes:
+                    if not texte.strip():
+                        continue
+                    analyse = reasoning.analyser(texte)
+                    if (
+                        analyse.get("validation_requise")
+                        or analyse.get("destructif")
+                    ):
+                        dangereuse = True
+                        break
+                if dangereuse:
+                    continue
+            except Exception as erreur:
+                # En cas d'analyse impossible, ne pas rejouer a l'aveugle.
+                print(
+                    f"[Reprise] Analyse impossible pour {m.get('id')} : "
+                    f"{type(erreur).__name__}: {erreur}"
+                )
+                continue
+
             a_reprendre.append(m)
         return sorted(a_reprendre, key=lambda m: ordre.get(m.get("priorite", "normale"), 2))
 

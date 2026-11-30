@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import unicodedata
@@ -7,6 +8,41 @@ from core import chemins
 
 DOSSIER_MEMOIRE = chemins.dossier_memoire()
 
+CATEGORIES_MEMOIRE = (
+    "souvenirs", "notes", "historique", "projets",
+    "decisions", "preferences", "connaissances", "erreurs",
+)
+
+# Etats du fichier de memoire, mesures a la lecture. Ils sont distincts pour
+# qu'une erreur de lecture ou une corruption ne soit jamais confondue avec une
+# absence de fichier (qui seule autorise une initialisation).
+ETAT_ABSENT = "absent"
+ETAT_VIDE = "vide"
+ETAT_JSON_INVALIDE = "json_invalide"
+ETAT_STRUCTURE_INVALIDE = "structure_invalide"
+ETAT_ERREUR_LECTURE = "erreur_lecture"
+ETAT_VALIDE = "valide"
+ETAT_ABSENT_INDEX_NON_VIDE = "absent_index_non_vide"
+
+logger = logging.getLogger(__name__)
+
+
+class ErreurMemoire(Exception):
+    """Erreur de persistance de la memoire, toujours signalee."""
+
+    def __init__(self, message, etat=None, chemin=None):
+        super().__init__(message)
+        self.etat = etat
+        self.chemin = chemin
+
+
+class MemoireEndommagee(ErreurMemoire):
+    """Fichier present mais vide, illisible, invalide ou incoherent."""
+
+
+class EcritureMemoireRefusee(ErreurMemoire):
+    """Ecriture refusee pour ne pas ecraser une memoire non chargee."""
+
 
 class MemoryManager:
     def __init__(self):
@@ -14,15 +50,126 @@ class MemoryManager:
         self.chemin = os.path.join(dossier_memoire, "memory.json")
         self.chemin_archive = os.path.join(dossier_memoire, "historique_archive.json")
         self.limite_historique = 200
-        self.memoire = self.charger()
+        self.creation_initiale = False
+        self.etat_chargement = None
+        self.erreur_chargement = None
+        self._ecriture_autorisee = True
+        self.memoire = {}
+        try:
+            self.memoire = self.charger()
+        except ErreurMemoire as erreur:
+            # Aucune initialisation silencieuse : la memoire reste indisponible,
+            # les ecritures sont refusees et le fichier existant reste intact.
+            self._ecriture_autorisee = False
+            self.erreur_chargement = erreur
+            logger.critical(
+                "Memoire indisponible (%s) : %s", erreur.etat, erreur
+            )
         self._assurer_categories()
 
-    def charger(self):
+    def _lire_fichier(self):
+        """Retourne (etat, donnees, erreur). Ne cree, ne modifie, ne leve rien."""
         try:
-            with open(self.chemin, "r", encoding="utf-8") as fichier:
-                return json.load(fichier)
+            with open(self.chemin, "rb") as fichier:
+                brut = fichier.read()
         except FileNotFoundError:
+            return ETAT_ABSENT, None, None
+        except (OSError, ValueError) as erreur:
+            return ETAT_ERREUR_LECTURE, None, erreur
+
+        if not brut.strip():
+            return ETAT_VIDE, None, None
+
+        try:
+            texte = brut.decode("utf-8")
+        except UnicodeDecodeError as erreur:
+            return ETAT_ERREUR_LECTURE, None, erreur
+
+        try:
+            donnees = json.loads(texte)
+        except json.JSONDecodeError as erreur:
+            return ETAT_JSON_INVALIDE, None, erreur
+
+        if not isinstance(donnees, dict):
+            return ETAT_STRUCTURE_INVALIDE, None, TypeError(
+                "structure attendue : objet JSON, recu : %s"
+                % type(donnees).__name__
+            )
+
+        return ETAT_VALIDE, donnees, None
+
+    def _verifier_index_avant_creation(self):
+        """Etat de l'index de recherche, sans le creer ni le modifier."""
+        try:
+            from core import memory_index
+            etat, nombre = memory_index.etat_index()
+            return etat, nombre, None
+        except Exception as erreur:  # index absent ou module indisponible
+            return "illisible", None, erreur
+
+    def charger(self):
+        etat, donnees, erreur = self._lire_fichier()
+        self.erreur_chargement = erreur
+
+        if etat == ETAT_ABSENT:
+            etat_index, nombre, erreur_index = self._verifier_index_avant_creation()
+            if etat_index == "ok" and nombre:
+                self.etat_chargement = ETAT_ABSENT_INDEX_NON_VIDE
+                raise MemoireEndommagee(
+                    "Fichier de memoire absent alors que l'index de recherche "
+                    "contient %d echange(s) : %s. Aucune memoire vide n'est "
+                    "creee automatiquement ; une restauration explicite est "
+                    "necessaire." % (nombre, self.chemin),
+                    ETAT_ABSENT_INDEX_NON_VIDE, self.chemin,
+                )
+            if etat_index == "illisible":
+                self.etat_chargement = ETAT_ABSENT_INDEX_NON_VIDE
+                raise MemoireEndommagee(
+                    "Fichier de memoire absent et index de recherche illisible "
+                    "(%s) : aucune memoire vide n'est creee par precaution."
+                    % (erreur_index,),
+                    ETAT_ABSENT_INDEX_NON_VIDE, self.chemin,
+                )
+            self.etat_chargement = ETAT_ABSENT
+            self.creation_initiale = True
+            logger.warning(
+                "Fichier de memoire absent (%s) : initialisation d'une memoire "
+                "neuve. Aucun fichier existant n'est ecrase et aucun index de "
+                "recherche n'est present.", self.chemin,
+            )
             return {}
+
+        self.etat_chargement = etat
+
+        if etat == ETAT_VIDE:
+            raise MemoireEndommagee(
+                "Fichier de memoire vide (0 octet utile) : %s. Il est laisse "
+                "intact et n'est pas reinitialise." % self.chemin,
+                etat, self.chemin,
+            )
+
+        if etat == ETAT_JSON_INVALIDE:
+            raise MemoireEndommagee(
+                "JSON invalide dans %s : %s. Le fichier est laisse intact et "
+                "n'est pas reinitialise." % (self.chemin, erreur),
+                etat, self.chemin,
+            )
+
+        if etat == ETAT_STRUCTURE_INVALIDE:
+            raise MemoireEndommagee(
+                "Structure invalide dans %s : %s. Le fichier est laisse intact."
+                % (self.chemin, erreur),
+                etat, self.chemin,
+            )
+
+        if etat == ETAT_ERREUR_LECTURE:
+            raise MemoireEndommagee(
+                "Lecture impossible de %s : %s. Le fichier n'est ni remplace "
+                "ni reinitialise." % (self.chemin, erreur),
+                etat, self.chemin,
+            )
+
+        return donnees
 
     def _ecrire_json_atomique(self, chemin, donnees):
         os.makedirs(os.path.dirname(chemin), exist_ok=True)
@@ -34,58 +181,134 @@ class MemoryManager:
         os.replace(temporaire, chemin)
 
     def sauvegarder(self):
+        if not self._ecriture_autorisee:
+            raise EcritureMemoireRefusee(
+                "Ecriture memoire refusee : le fichier n'a pas pu etre charge "
+                "(%s). Il est laisse intact : %s"
+                % (self.etat_chargement, self.chemin),
+                self.etat_chargement, self.chemin,
+            )
         self._ecrire_json_atomique(self.chemin, self.memoire)
 
+    @staticmethod
+    def _cle_echange(echange):
+        """Cle de deduplication d'un echange (question + reponse + date)."""
+        if not isinstance(echange, dict):
+            return None
+        return (
+            str(echange.get("question", "")),
+            str(echange.get("reponse", "")),
+            str(echange.get("timestamp", echange.get("date", ""))),
+        )
+
     def _archiver_anciens_echanges(self):
-        historique = self.memoire["historique"]
-        if len(historique) <= self.limite_historique:
+        historique = self.memoire.get("historique", [])
+        if not isinstance(historique, list) or len(historique) <= self.limite_historique:
             return
 
         anciens = historique[:-self.limite_historique]
         recents = historique[-self.limite_historique:]
+
+        archive = []
         archive_existante = os.path.exists(self.chemin_archive)
+        if archive_existante:
+            try:
+                with open(self.chemin_archive, "r", encoding="utf-8") as fichier:
+                    archive_lue = json.load(fichier)
+            except (OSError, UnicodeError, json.JSONDecodeError) as erreur:
+                logger.error(
+                    "Lecture de l'archive impossible (%s) : archivage annule "
+                    "pour eviter toute perte d'echanges.", erreur,
+                )
+                return
+            if not isinstance(archive_lue, list) or not all(
+                isinstance(echange, dict) for echange in archive_lue
+            ):
+                logger.error(
+                    "Archive invalide (%s) : archivage annule pour eviter "
+                    "toute perte d'echanges.", self.chemin_archive,
+                )
+                return
+            archive = list(archive_lue)
+
+        archive_precedente = list(archive)
+
+        # Deduplication : evite les doublons lors d'une nouvelle tentative
+        # (echec precedent, reprise, etc.).
+        cles = {
+            self._cle_echange(echange)
+            for echange in archive
+            if self._cle_echange(echange) is not None
+        }
+        anciens_uniques = []
+        for echange in anciens:
+            cle = self._cle_echange(echange)
+            if cle is not None and cle in cles:
+                continue
+            anciens_uniques.append(echange)
+            if cle is not None:
+                cles.add(cle)
+
+        nouvelle_archive = archive + anciens_uniques
 
         try:
-            if archive_existante:
-                with open(self.chemin_archive, "r", encoding="utf-8") as fichier:
-                    archive = json.load(fichier)
-                if not isinstance(archive, list) or not all(
-                    isinstance(echange, dict) for echange in archive
-                ):
-                    return
-            else:
-                archive = []
-
-            archive_precedente = list(archive)
-            self._ecrire_json_atomique(
-                self.chemin_archive, archive + anciens
+            self._ecrire_json_atomique(self.chemin_archive, nouvelle_archive)
+        except Exception as erreur:
+            logger.error(
+                "Ecriture de l'archive echouee (%s) : aucun echange n'est "
+                "perdu, l'historique reste intact.", erreur,
             )
-
-            historique_precedent = historique
-            self.memoire["historique"] = recents
-            try:
-                self.sauvegarder()
-            except Exception:
-                self.memoire["historique"] = historique_precedent
-                try:
-                    self._ecrire_json_atomique(
-                        self.chemin_archive, archive_precedente
-                    )
-                except Exception:
-                    pass
-                raise
-        except Exception:
             return
 
+        historique_precedent = list(historique)
+        self.memoire["historique"] = recents
+        try:
+            self.sauvegarder()
+        except Exception as erreur:
+            # Restauration : historique et archive reviennent a l'etat precedent.
+            self.memoire["historique"] = historique_precedent
+            try:
+                self._ecrire_json_atomique(
+                    self.chemin_archive, archive_precedente
+                )
+            except Exception as erreur2:
+                logger.critical(
+                    "Rollback de l'archive echoue (%s) : l'archive peut "
+                    "contenir des echanges en double, mais aucun echange "
+                    "n'est perdu.", erreur2,
+                )
+            logger.error(
+                "Sauvegarde de la memoire echouee apres archivage (%s) : "
+                "historique restaure, aucun echange perdu.", erreur,
+            )
+
     def _assurer_categories(self):
-        categories = ["souvenirs", "notes", "historique", "projets", "decisions", "preferences", "connaissances", "erreurs"]
         modifie = False
-        for cat in categories:
+        for cat in CATEGORIES_MEMOIRE:
             if cat not in self.memoire:
                 self.memoire[cat] = []
                 modifie = True
-        if modifie:
+        if modifie and self._ecriture_autorisee:
             self.sauvegarder()
+
+    def est_disponible(self):
+        """Vrai si la memoire a ete chargee et que les ecritures sont permises."""
+        return self._ecriture_autorisee
+
+    def etat(self):
+        """Diagnostic de la persistance, sans aucune ecriture."""
+        return {
+            "chemin": self.chemin,
+            "etat": self.etat_chargement,
+            "ecriture_autorisee": self._ecriture_autorisee,
+            "creation_initiale": self.creation_initiale,
+            "erreur": str(self.erreur_chargement) if self.erreur_chargement else None,
+            "categories": {
+                categorie: len(valeur)
+                for categorie, valeur in self.memoire.items()
+                if isinstance(valeur, list)
+            },
+        }
 
     def ajouter_souvenir(self, souvenir):
         self.memoire["souvenirs"].append(souvenir)

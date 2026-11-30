@@ -47,7 +47,8 @@ def test_decision_engine_fallback():
 def test_timeouts_courts():
     """Les timeouts IA ne doivent pas depasser 30s."""
     import re
-    with open("core/ai_engine.py", encoding="utf-8") as f:
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(racine, "core", "ai_engine.py"), encoding="utf-8") as f:
         contenu = f.read()
     timeouts = re.findall(r"timeout=(\d+)", contenu)
     for t in timeouts:

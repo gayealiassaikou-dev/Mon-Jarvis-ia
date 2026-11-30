@@ -16,7 +16,10 @@ def test_budget_guard_structure():
 
 def test_retry_force_conditionne():
     """Le retry force ne doit PAS etre declenche si la reponse contient du code/JSON."""
-    src = open("core/subtask_executor.py", encoding="utf-8").read()
+    racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    src = open(
+        os.path.join(racine, "core", "subtask_executor.py"), encoding="utf-8"
+    ).read()
     # Verifier que la condition inclut _reponse_a_code
     assert "_reponse_a_code" in src, "Condition _reponse_a_code absente"
     assert "not _reponse_a_code" in src, "Retry force non conditionne"

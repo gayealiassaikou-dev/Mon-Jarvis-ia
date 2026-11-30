@@ -611,15 +611,56 @@ class LocalBrain:
         return reponse[:1800].rsplit("\n", 1)[0] if len(reponse) > 1800 else reponse
 
     def _lire_memoire(self):
-        """Lit memory.json en lecture seule ({} en cas de probleme)."""
+        """Lit memory.json en lecture seule.
+
+        Distingue trois etats :
+        - fichier reellement absent  -> {} (aucun souvenir enregistre) ;
+        - memoire valide              -> le dictionnaire charge ;
+        - memoire endommagee          -> None (lecture impossible, JSON
+          invalide, structure invalide ou fichier vide) : on n'affirme JAMAIS
+          qu'il n'y a aucun souvenir, car la lecture a echoue.
+
+        Aucune exception n'est levee ; l'echec est consigne en journal.
+        """
+        import json
+        import logging
+        from core import paths
+
+        chemin = paths.MEMORY_DIR / "memory.json"
         try:
-            import json
-            from core import paths
-            with open(paths.MEMORY_DIR / "memory.json", encoding="utf-8") as f:
-                data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except Exception:
-            return {}
+            if not chemin.exists():
+                return {}
+            with open(chemin, "rb") as fichier:
+                brut = fichier.read()
+        except OSError as erreur:
+            logging.getLogger(__name__).warning(
+                "Lecture impossible de %s : %s", chemin, erreur
+            )
+            return None
+
+        if not brut.strip():
+            logging.getLogger(__name__).warning(
+                "Fichier de memoire vide (0 octet utile) : %s", chemin
+            )
+            return None
+
+        try:
+            texte = brut.decode("utf-8")
+            data = json.loads(texte)
+        except (UnicodeDecodeError, ValueError) as erreur:
+            logging.getLogger(__name__).warning(
+                "Memoire endommagee (%s) : %s", chemin, erreur
+            )
+            return None
+
+        if not isinstance(data, dict):
+            logging.getLogger(__name__).warning(
+                "Structure invalide dans %s (recu : %s)",
+                chemin, type(data).__name__,
+            )
+            return None
+
+        return data
 
     def _repondre_projets_taches(self, texte):
         """Lit les projets et les tâches locales sans appeler une IA."""
@@ -724,7 +765,14 @@ class LocalBrain:
             return self._repondre_projets_taches("quels sont tous mes projets")
         libelle = {"projets": "projets", "preferences": "préférences",
                    "decisions": "décisions"}[categorie]
-        elements = [str(x).strip() for x in self._lire_memoire().get(categorie, []) if str(x).strip()]
+        memoire = self._lire_memoire()
+        if memoire is None:
+            return (
+                f"La mémoire est endommagée ou illisible : impossible d'afficher "
+                f"tes {libelle}. Aucun souvenir n'est affirmé tant que la lecture "
+                f"n'a pas réussi."
+            )
+        elements = [str(x).strip() for x in memoire.get(categorie, []) if str(x).strip()]
         if not elements:
             if categorie == "projets":
                 return None

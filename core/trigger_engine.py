@@ -51,9 +51,11 @@ def verifier_et_executer(max_executions=3):
         try:
             from core.mission_manager import MissionManager
             mm = MissionManager()
+            # L'objectif porte la vraie commande : un texte factice
+            # neutraliserait le filtre de reprise des actions destructives.
             mission = mm.creer_mission(
                 nom=t["mission_nom"],
-                objectif=f"Declenche par trigger {t['id']} ({t['type']})",
+                objectif=t["mission_nom"],
                 priorite="normale",
             )
             mm.mettre_a_jour_statut(mission["id"], "en_cours")

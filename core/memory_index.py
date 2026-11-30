@@ -10,21 +10,69 @@ CHEMIN_MEMORY = chemins.chemin_memory_json()
 CHEMIN_INDEX = chemins.chemin_memory_index()
 
 
-def _charger_memory():
+ETAT_SOURCE_ABSENTE = "absent"
+ETAT_SOURCE_VIDE = "vide"
+ETAT_SOURCE_JSON_INVALIDE = "json_invalide"
+ETAT_SOURCE_ERREUR_LECTURE = "erreur_lecture"
+ETAT_SOURCE_VALIDE = "valide"
+
+
+def _lire_memory():
+    """Retourne (etat, echanges) sans creer ni modifier memory.json."""
     if not os.path.exists(CHEMIN_MEMORY):
-        return []
+        return ETAT_SOURCE_ABSENTE, []
     try:
-        with open(CHEMIN_MEMORY, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict):
-            return (
-                data.get("echanges")
-                or data.get("conversations")
-                or data.get("historique", [])
-            )
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+        with open(CHEMIN_MEMORY, "rb") as f:
+            brut = f.read()
+    except (OSError, ValueError):
+        return ETAT_SOURCE_ERREUR_LECTURE, []
+    if not brut.strip():
+        return ETAT_SOURCE_VIDE, []
+    try:
+        data = json.loads(brut.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return ETAT_SOURCE_JSON_INVALIDE, []
+    if isinstance(data, dict):
+        echanges = (
+            data.get("echanges")
+            or data.get("conversations")
+            or data.get("historique", [])
+        )
+    elif isinstance(data, list):
+        echanges = data
+    else:
+        return ETAT_SOURCE_JSON_INVALIDE, []
+    if not isinstance(echanges, list):
+        return ETAT_SOURCE_JSON_INVALIDE, []
+    return ETAT_SOURCE_VALIDE, echanges
+
+
+def _charger_memory():
+    """Compatibilite : liste des echanges (vide si la source est illisible)."""
+    return _lire_memory()[1]
+
+
+def etat_index():
+    """Etat de l'index sans le creer : (etat, nombre d'echanges indexes).
+
+    ``nombre`` vaut ``None`` si l'index existe mais n'a pas pu etre lu.
+    """
+    if not os.path.exists(CHEMIN_INDEX):
+        return "absent", 0
+    try:
+        if os.path.getsize(CHEMIN_INDEX) == 0:
+            return "vide", 0
+        uri = "file:%s?mode=ro" % CHEMIN_INDEX
+        conn = sqlite3.connect(uri, uri=True, timeout=1)
+    except (OSError, sqlite3.Error):
+        return "illisible", None
+    try:
+        nombre = conn.execute("SELECT COUNT(*) FROM echanges").fetchone()[0]
+        return "ok", int(nombre)
+    except sqlite3.Error:
+        return "illisible", None
+    finally:
+        conn.close()
 
 
 def _connecter():
@@ -38,32 +86,53 @@ def _connecter():
 
 
 def indexer_tout(force=False):
-    """Reindexe tous les echanges depuis memory.json."""
-    echanges = _charger_memory()
+    """Reindexe tous les echanges depuis memory.json.
+
+    L'index n'est jamais vide quand la source est illisible ou vide alors
+    qu'il contient deja des echanges : une perte de source ne doit pas
+    detruire l'index de recherche.
+    """
+    etat, echanges = _lire_memory()
     conn = _connecter()
-    if force:
-        conn.execute("DELETE FROM echanges")
-    # Compter deja indexes
-    cur = conn.execute("SELECT COUNT(*) FROM echanges")
-    deja = cur.fetchone()[0]
-    ajoutes = 0
-    for i, e in enumerate(echanges):
-        if i < deja and not force:
-            continue
-        q = str(e.get("question", ""))[:2000]
-        r = str(e.get("reponse", ""))[:5000]
-        c = str(e.get("categorie", "conversation"))
-        ts = str(e.get("timestamp", e.get("date", "")))
-        if not q:
-            continue
-        conn.execute(
-            "INSERT INTO echanges (question, reponse, categorie, timestamp) VALUES (?, ?, ?, ?)",
-            (q, r, c, ts),
-        )
-        ajoutes += 1
-    conn.commit()
-    conn.close()
-    return {"total": len(echanges), "deja": deja, "ajoutes": ajoutes}
+    try:
+        deja = conn.execute("SELECT COUNT(*) FROM echanges").fetchone()[0]
+        if etat != ETAT_SOURCE_VALIDE:
+            return {
+                "total": 0, "deja": deja, "ajoutes": 0,
+                "refuse": True, "etat_source": etat,
+                "raison": "memory.json non lisible : l'index n'a pas ete modifie",
+            }
+        if force and not echanges and deja:
+            return {
+                "total": 0, "deja": deja, "ajoutes": 0,
+                "refuse": True, "etat_source": "vide_alors_qu_indexe",
+                "raison": "memory.json ne contient aucun echange alors que "
+                          "l'index en contient %d : index conserve" % deja,
+            }
+        if force:
+            conn.execute("DELETE FROM echanges")
+            deja = 0
+        ajoutes = 0
+        for i, e in enumerate(echanges):
+            if i < deja and not force:
+                continue
+            if not isinstance(e, dict):
+                continue
+            q = str(e.get("question", ""))[:2000]
+            r = str(e.get("reponse", ""))[:5000]
+            c = str(e.get("categorie", "conversation"))
+            ts = str(e.get("timestamp", e.get("date", "")))
+            if not q:
+                continue
+            conn.execute(
+                "INSERT INTO echanges (question, reponse, categorie, timestamp) VALUES (?, ?, ?, ?)",
+                (q, r, c, ts),
+            )
+            ajoutes += 1
+        conn.commit()
+        return {"total": len(echanges), "deja": deja, "ajoutes": ajoutes}
+    finally:
+        conn.close()
 
 
 def indexer_echange(question, reponse, categorie="conversation", timestamp=None):

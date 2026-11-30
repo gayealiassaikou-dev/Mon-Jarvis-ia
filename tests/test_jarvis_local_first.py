@@ -39,6 +39,7 @@ class TestJarvisLocalFirst(unittest.TestCase):
 
     def test_question_non_resolue_localement_passe_au_directeur_ia(self):
         self.jarvis.local_brain.repondre.return_value = None
+        self.jarvis.memory_manager.obtenir_historique_recent.return_value = []
         self.jarvis.decision_engine.decider.side_effect = RuntimeError(
             "Arrêt volontaire du test après l'appel au directeur IA."
         )
@@ -55,9 +56,35 @@ class TestJarvisLocalFirst(unittest.TestCase):
             "Question complexe non résolue localement"
         )
         self.jarvis.decision_engine.decider.assert_called_once_with(
-            "Question complexe non résolue localement"
+            "Question complexe non résolue localement", []
         )
         self.jarvis.memory_manager.ajouter_echange.assert_not_called()
+
+    def test_clarification_indispensable_avant_le_moteur_ia(self):
+        self.jarvis.local_brain.repondre.return_value = None
+        self.jarvis.memory_manager.obtenir_historique_recent.return_value = []
+        self.jarvis.decision_engine.decider.return_value = {
+            "agent": "00_directeur_ia",
+            "analyse": {"risques": "faible", "validation_requise": False},
+            "outils_suggeres": [],
+            "raisonnement": {
+                "clarification_necessaire": True,
+                "clarification": (
+                    "Je veux eviter de deviner : peux-tu preciser la cible "
+                    "precise (fichier, dossier ou projet) ?"
+                ),
+            },
+        }
+
+        reponse = self.jarvis.traiter_commande(
+            "corrige-le", retourner_reponse=True
+        )
+
+        self.assertIn("preciser", reponse)
+        self.jarvis.memory_manager.ajouter_echange.assert_called_once_with(
+            "corrige-le", reponse
+        )
+        self.jarvis.decision_engine.decider.assert_called_once()
 
 
 if __name__ == "__main__":

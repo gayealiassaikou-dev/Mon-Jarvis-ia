@@ -1,23 +1,53 @@
-"""Decompose une mission en sous-taches via LLM."""
+"""Decompose une mission en sous-taches.
+
+Deux chemins, dans cet ordre :
+
+1. LLM, si un fournisseur est disponible ;
+2. repli deterministe local (aucun LLM) fonde sur ``core.reasoning``.
+
+Dans les deux cas le plan est valide avant creation : agents connus,
+objectifs non vides, dependances uniquement vers des sous-taches
+precedentes (donc aucun cycle), doublons retires.
+
+Aucune sous-tache de verification n'est ajoutee automatiquement : chaque
+outil prouve deja son resultat (``verifie=True``) et une sous-tache
+"verifier le resultat" sans verificateur reel produirait un faux succes
+ou bloquerait la mission. Une vraie verification pourra etre ajoutee
+quand un verificateur deterministe existera.
+"""
 import json
 import os
+import re
+import unicodedata
+
 import requests
 from dotenv import load_dotenv
 
+from core import reasoning
 from core.mission_manager import MissionManager
 from core.agent_permissions import PERMISSIONS_AGENTS
 
 load_dotenv()
 
-PROMPT = """Tu es le planificateur de Jarvis. Decoupe la mission en 2 a 4 sous-taches.
+MAX_SOUS_TACHES = 8
+
+PROMPT = """Tu es le planificateur de Jarvis. Decoupe la mission en 2 a 5 sous-taches.
 
 Mission: {nom}
 Objectif: {objectif}
 
+{analyse}
+
 Agents disponibles: {agents}
 
+Regles :
+- Chaque sous-tache a un seul objectif concret et verifiable.
+- Respecte l'ordre logique et les dependances (index 0-based, uniquement des sous-taches precedentes).
+- Ne cree pas de sous-tache de verification : chaque outil prouve deja son resultat (verifie=True) a l'execution.
+- N'invente pas de besoin absent de l'objectif.
+
 Reponds UNIQUEMENT en JSON valide, sans texte autour:
-{{"sous_taches":[{{"agent":"01_developpeur","objectif":"...","dependances":[]}},{{"agent":"08_testeur_ia","objectif":"...","dependances":[0]}}]}}
+{{"sous_taches":[{{"agent":"01_developpeur","objectif":"...","dependances":[]}}]}}
 
 dependances = liste d'index (0-based) des sous-taches precedentes dont celle-ci depend."""
 
@@ -62,6 +92,131 @@ def _nettoyer_json(t):
     return t
 
 
+def _agent_valide(agent, objectif):
+    if agent in PERMISSIONS_AGENTS:
+        return agent
+    return (
+        reasoning.agent_recommande(objectif)
+        or "00_directeur_ia"
+    )
+
+
+# Verifications generiques sans verificateur reel : elles ne doivent pas
+# etre creees (faux succes en ligne, blocage hors ligne).
+_VERIFICATION_GENERIQUE_RE = re.compile(
+    r"verifier (?:le |la )?(?:resultat|qualite|mission)|"
+    r"controle? (?:du |le )?resultat|signaler tout echec|"
+    r"tests ou controle"
+)
+
+
+def _sans_accents(texte):
+    texte = unicodedata.normalize("NFKD", str(texte or "").lower())
+    return "".join(
+        caractere for caractere in texte
+        if not unicodedata.combining(caractere)
+    )
+
+
+def _est_verification_generique(agent, objectif):
+    return (
+        agent == "08_testeur_ia"
+        and _VERIFICATION_GENERIQUE_RE.search(_sans_accents(objectif)) is not None
+    )
+
+
+def _normaliser_plan(plan, objectif_mission=""):
+    """Valide un plan brut et retourne des sous-taches coherentes.
+
+    - agents inconnus remplaces par une recommandation locale ;
+    - objectifs vides retires ;
+    - doublons retires (les dependances pointent vers la 1re occurrence) ;
+    - dependances uniquement vers des sous-taches precedentes (aucun cycle) ;
+    - sous-taches de verification generiques retirees (aucun verificateur
+      reel disponible).
+    """
+    if not isinstance(plan, list):
+        return []
+
+    bruts = []
+    for sous_tache in plan:
+        if not isinstance(sous_tache, dict):
+            continue
+        objectif = str(sous_tache.get("objectif", "")).strip()
+        if not objectif:
+            continue
+        agent = _agent_valide(sous_tache.get("agent"), objectif)
+        if _est_verification_generique(agent, objectif):
+            continue
+        dependances = sous_tache.get("dependances", []) or []
+        if not isinstance(dependances, list):
+            dependances = []
+        bruts.append({
+            "agent": agent,
+            "objectif": objectif[:300],
+            "deps_brutes": dependances,
+        })
+
+    if not bruts:
+        return []
+
+    index_map = {}
+    position_vue = {}
+    valides = []
+    for index, item in enumerate(bruts):
+        cle = (item["agent"], item["objectif"].casefold())
+        if cle in position_vue:
+            index_map[index] = position_vue[cle]
+            continue
+        position_vue[cle] = len(valides)
+        index_map[index] = len(valides)
+        valides.append({
+            "agent": item["agent"],
+            "objectif": item["objectif"],
+            "dependances": [],
+            "origine": index,
+        })
+
+    for item in valides:
+        dependances = []
+        for dependance in bruts[item["origine"]]["deps_brutes"]:
+            if not isinstance(dependance, int):
+                continue
+            cible = index_map.get(dependance)
+            if cible is None or cible >= index_map[item["origine"]]:
+                continue
+            if cible not in dependances:
+                dependances.append(cible)
+        item["dependances"] = dependances
+
+    valides = valides[:MAX_SOUS_TACHES]
+    for item in valides:
+        item.pop("origine", None)
+
+    return valides[:MAX_SOUS_TACHES]
+
+
+def _plan_local(mission, analyse):
+    """Plan deterministe de secours, sans LLM."""
+    objectifs = analyse.get("objectifs") or []
+    if not objectifs:
+        objectifs = [
+            mission.get("objectif")
+            or mission.get("nom")
+            or "realiser la mission"
+        ]
+
+    valides = []
+    for index, objectif in enumerate(objectifs[:4]):
+        valides.append({
+            "agent": _agent_valide(None, objectif),
+            "objectif": objectif[:300],
+            "dependances": [index - 1] if index > 0 else [],
+        })
+
+    return valides[:MAX_SOUS_TACHES]
+
+
 def planifier(mission_id):
     mm = MissionManager()
     mission = mm.obtenir_mission(mission_id)
@@ -70,45 +225,118 @@ def planifier(mission_id):
     if mission.get("sous_taches"):
         return {"erreur": "deja planifiee", "nb": len(mission["sous_taches"])}
 
+    objectif_mission = mission.get("objectif") or mission.get("nom") or ""
+    analyse = reasoning.analyser(objectif_mission)
+
     agents = list(PERMISSIONS_AGENTS.keys())
     prompt = PROMPT.format(
         nom=mission["nom"],
         objectif=mission.get("objectif", ""),
-        agents=", ".join(agents)
+        analyse=reasoning.formater_pour_prompt(analyse),
+        agents=", ".join(agents),
     )
+
+    source = "local"
+    erreur_llm = None
+    plan_valide = []
+
+    raw = None
     try:
         raw = _appeler_llm(prompt)
     except Exception as e:
-        return {"erreur": f"LLM: {type(e).__name__}: {str(e)[:150]}"}
+        erreur_llm = f"LLM: {type(e).__name__}: {str(e)[:150]}"
 
-    try:
-        data = json.loads(_nettoyer_json(raw))
-    except Exception as e:
-        return {"erreur": f"JSON invalide: {e}", "raw": raw[:300]}
+    if raw is not None:
+        # 1. Erreur du fournisseur / de la reponse : repli local autorise.
+        try:
+            data = json.loads(_nettoyer_json(raw))
+            if not isinstance(data, dict):
+                raise ValueError("objet JSON attendu")
+            plan_brut = data.get("sous_taches", [])
+            if not isinstance(plan_brut, list):
+                raise ValueError("sous_taches doit etre une liste")
+        except Exception as e:
+            erreur_llm = f"LLM: reponse inexploitable ({type(e).__name__})"
+            print(
+                "[Planner] Reponse LLM inexploitable : "
+                f"{type(e).__name__}: {e}"
+            )
+        else:
+            # 2. Erreur interne de normalisation : distincte d'une erreur
+            # LLM, elle ne doit jamais etre masquee par un repli local.
+            try:
+                plan_valide = _normaliser_plan(plan_brut, objectif_mission)
+            except Exception as e:
+                print(
+                    "[Planner] Erreur interne de normalisation : "
+                    f"{type(e).__name__}: {e}"
+                )
+                return {
+                    "ok": False,
+                    "erreur": (
+                        "normalisation interne: "
+                        f"{type(e).__name__}: {str(e)[:150]}"
+                    ),
+                }
+            if plan_valide:
+                source = "llm"
+            elif not erreur_llm:
+                erreur_llm = "plan LLM vide ou invalide"
 
-    plan = data.get("sous_taches", [])
-    if not isinstance(plan, list) or not plan:
-        return {"erreur": "plan vide", "raw": raw[:300]}
+    if not plan_valide:
+        plan_valide = _plan_local(mission, analyse)
+        source = "local"
+        if erreur_llm:
+            print(f"[Planner] Repli local : {erreur_llm}")
+
+    if not plan_valide:
+        return {"erreur": erreur_llm or "plan vide"}
 
     ids = []
-    for st in plan:
-        agent = st.get("agent", "01_developpeur")
-        if agent not in PERMISSIONS_AGENTS:
-            agent = "01_developpeur"
-        objectif = str(st.get("objectif", "")).strip()
-        if not objectif:
-            ids.append(None)
-            continue
-        deps_idx = st.get("dependances", []) or []
-        deps_ids = [ids[d] for d in deps_idx
-                    if isinstance(d, int) and 0 <= d < len(ids) and ids[d]]
+    echecs = []
+    for sous_tache in plan_valide:
+        dependances = [
+            ids[dependance]
+            for dependance in sous_tache.get("dependances", [])
+            if isinstance(dependance, int)
+            and 0 <= dependance < len(ids)
+            and ids[dependance]
+        ]
         try:
-            created = mm.ajouter_sous_tache(mission_id, agent, objectif, deps_ids)
-            ids.append(created["id"])
-        except Exception:
+            creee = mm.ajouter_sous_tache(
+                mission_id,
+                sous_tache["agent"],
+                sous_tache["objectif"],
+                dependances,
+            )
+            ids.append(creee["id"])
+        except Exception as e:
             ids.append(None)
+            echecs.append(
+                f"{sous_tache.get('agent')}: {type(e).__name__}: {str(e)[:120]}"
+            )
+            print(f"[Planner] Creation de sous-tache echouee : {echecs[-1]}")
+            break
 
-    return {"ok": True, "nb": len([i for i in ids if i]), "ids": ids}
+    crees = [identifiant for identifiant in ids if identifiant]
+    if echecs:
+        return {
+            "ok": False,
+            "nb": len(crees),
+            "ids": ids,
+            "source": source,
+            "partiel": bool(crees),
+            "erreur": "creation de sous-tache echouee",
+            "echecs": echecs,
+        }
+
+    return {
+        "ok": True,
+        "nb": len(crees),
+        "ids": ids,
+        "source": source,
+        **({"avertissement": erreur_llm} if erreur_llm and source == "local" else {}),
+    }
 
 
 if __name__ == "__main__":
