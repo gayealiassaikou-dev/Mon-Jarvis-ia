@@ -369,7 +369,7 @@ def tenter(objectif, agent=None, outils_autorises=None,
         try:
             from core.actions_telephone import lire_batterie
             r = lire_batterie()
-            return {"ok": True, "outil": "lire_batterie", "message": f"Batterie: {str(r)[:200]}"}
+            return {"ok": True, "outil": "lire_batterie", "message": str(r)[:200]}
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
 

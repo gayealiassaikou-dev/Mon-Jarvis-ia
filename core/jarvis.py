@@ -372,17 +372,17 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                         f"[DETERMINISTE] Refus : {_det.get('statut')}"
                     )
                     self.memory_manager.ajouter_echange(commande, _msg)
+                    print(_msg)
                     if retourner_reponse:
                         return _msg
-                    print(_msg)
                     return
                 if _det and _det.get("ok"):
                     _msg = _det.get("message", "OK")
                     self.logger.enregistrer(f"[DETERMINISTE] {_det.get('outil')}")
                     self.memory_manager.ajouter_echange(commande, _msg)
+                    print(_msg)
                     if retourner_reponse:
                         return _msg
-                    print(_msg)
                     return
             except Exception:
                 pass
