@@ -1,0 +1,394 @@
+[
+  {
+    "verifie": true,
+    "details": "Le résultat commence bien par le préfixe attendu 'Batterie :'."
+  },
+  {
+    "verifie": false,
+    "details": "Le résultat ne commence pas par le préfixe attendu 'Batterie :'. Résultat reçu: 'Erreur : termux absent'"
+  },
+  {
+    "verifie": true,
+    "details": "Le résultat commence bien par le préfixe attendu 'Wi-Fi :'."
+  },
+  {
+    "verifie": true,
+    "details": "Le résultat commence bien par le préfixe attendu 'Lampe torche :'."
+  },
+  {
+    "verifie": true,
+    "details": "Android a accepté la commande d'ouverture du lecteur pour le morceau : x"
+  },
+  {
+    "verifie": false,
+    "details": "Le nom du morceau envoyé au lecteur est absent."
+  },
+  {
+    "verifie": true,
+    "details": "La demande d'ouverture de la recherche musicale a été acceptée."
+  },
+  {
+    "verifie": false,
+    "details": "L'action musicale a échoué : Erreur : spotify absent"
+  },
+  {
+    "verifie": false,
+    "details": "L'action musicale a échoué : Impossible : rien"
+  },
+  {
+    "verifie": false,
+    "details": "Aucune confirmation valide du lancement musical : texte inattendu"
+  },
+  {
+    "verifie": false,
+    "details": "Le resultat de la gestion musicale n'est pas du texte."
+  },
+  {
+    "verifie": false,
+    "details": "L'ecriture GitHub a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : repo, chemin ou contenu absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "La creation du depot a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom du depot absent."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : public doit etre booleen."
+  },
+  {
+    "verifie": false,
+    "details": "Le resultat de l'execution Python n'est pas du texte."
+  },
+  {
+    "verifie": true,
+    "details": "Le programme Python s'est termine avec le code 0."
+  },
+  {
+    "verifie": false,
+    "details": "Le programme Python a echoue : ECHEC : code 1"
+  },
+  {
+    "verifie": false,
+    "details": "Le resultat de l'execution Python est inattendu."
+  },
+  {
+    "verifie": false,
+    "details": "Le resultat de l'execution Python est inattendu."
+  },
+  {
+    "verifie": false,
+    "details": "La creation du dossier a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : chemin absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "Le chemin existe apres l'action mais ce n'est pas un dossier."
+  },
+  {
+    "verifie": true,
+    "details": "Le dossier a ete verifie physiquement et existe bien."
+  },
+  {
+    "verifie": false,
+    "details": "Le dossier demande n'existe pas apres sa creation."
+  },
+  {
+    "verifie": false,
+    "details": "lire_fichier a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lire_fichier a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lire_fichier execute avec succes ; le resultat respecte le contrat de lecture."
+  },
+  {
+    "verifie": false,
+    "details": "lister_fichiers a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lister_fichiers a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lister_fichiers execute avec succes ; le resultat respecte le contrat de lecture."
+  },
+  {
+    "verifie": false,
+    "details": "lister_projets a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lister_projets a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lister_projets execute avec succes ; le resultat respecte le contrat de lecture."
+  },
+  {
+    "verifie": false,
+    "details": "lister_taches a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lister_taches a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lister_taches execute avec succes ; le resultat respecte le contrat de lecture."
+  },
+  {
+    "verifie": false,
+    "details": "github_lire_fichier a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "github_lire_fichier a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "github_lire_fichier execute avec succes ; le resultat respecte le contrat de lecture externe."
+  },
+  {
+    "verifie": false,
+    "details": "github_lister_repos a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "github_lister_repos a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "github_lister_repos execute avec succes ; le resultat respecte le contrat de lecture externe."
+  },
+  {
+    "verifie": false,
+    "details": "rechercher_web a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "rechercher_web a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "rechercher_web execute avec succes ; le resultat respecte le contrat de lecture externe."
+  },
+  {
+    "verifie": false,
+    "details": "lire_pdf a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lire_pdf a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lire_pdf execute avec succes ; le resultat respecte le contrat de lecture externe."
+  },
+  {
+    "verifie": false,
+    "details": "lire_page_web a retourne une erreur : Erreur : absent"
+  },
+  {
+    "verifie": false,
+    "details": "lire_page_web a retourne un type invalide : int."
+  },
+  {
+    "verifie": true,
+    "details": "lire_page_web execute avec succes ; le resultat respecte le contrat de lecture externe."
+  },
+  {
+    "verifie": false,
+    "details": "chercher_opportunites a retourne un type invalide : int."
+  },
+  {
+    "verifie": false,
+    "details": "chercher_opportunites a retourne une erreur : boom"
+  },
+  {
+    "verifie": false,
+    "details": "chercher_opportunites n'a retourne aucune source reelle."
+  },
+  {
+    "verifie": true,
+    "details": "chercher_opportunites execute avec succes ; 2 source(s) reelle(s) retournee(s)."
+  },
+  {
+    "verifie": false,
+    "details": "creer_site_web a retourne un type invalide : int."
+  },
+  {
+    "verifie": false,
+    "details": "creer_site_web a echoue : Erreur : nom invalide"
+  },
+  {
+    "verifie": false,
+    "details": "creer_site_web n'a pas confirme la creation verifiee des fichiers."
+  },
+  {
+    "verifie": true,
+    "details": "Site 'x' cree et verifie : index.html, style.css, script.js dans espace_travail/x/."
+  },
+  {
+    "verifie": false,
+    "details": "L'action de suppression a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom de la tache absent des arguments."
+  },
+  {
+    "verifie": true,
+    "details": "La tache a ete verifiee et n'existe plus."
+  },
+  {
+    "verifie": false,
+    "details": "L'action de suppression a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom du projet absent des arguments."
+  },
+  {
+    "verifie": true,
+    "details": "Le projet a ete verifie et n'existe plus."
+  },
+  {
+    "verifie": false,
+    "details": "La tache n'existe pas lors de la verification apres son ajout."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom de la tache absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "L'ajout de la tache a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Le projet n'existe pas lors de la verification apres sa creation."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom du projet absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "La creation du projet a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Le projet est introuvable lors de la verification."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom ou nouveau statut absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "La modification du statut a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "La tache est introuvable lors de la verification."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : nom de la tache absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "L'action de terminaison a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "L'action de suppression a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : chemin absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "Le fichier existe encore apres la suppression."
+  },
+  {
+    "verifie": true,
+    "details": "Le fichier a ete verifie physiquement et n'existe plus."
+  },
+  {
+    "verifie": false,
+    "details": "La suppression du dossier a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : chemin du dossier absent."
+  },
+  {
+    "verifie": false,
+    "details": "Le dossier existe encore apres la suppression."
+  },
+  {
+    "verifie": true,
+    "details": "La disparition du dossier a ete verifiee physiquement."
+  },
+  {
+    "verifie": false,
+    "details": "La selection du projet a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "La selection du projet n'a pas retourne de confirmation valide."
+  },
+  {
+    "verifie": false,
+    "details": "La verification du projet actif a echoue : Aucun projet actif selectionne."
+  },
+  {
+    "verifie": false,
+    "details": "Le nom du projet selectionne est absent."
+  },
+  {
+    "verifie": false,
+    "details": "L'action d'ecriture a echoue : Erreur : refus"
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : chemin absent des arguments."
+  },
+  {
+    "verifie": false,
+    "details": "Verification impossible : contenu absent des arguments."
+  },
+  {
+    "verifie": true,
+    "details": "Le fichier a ete relu et son contenu correspond exactement a la demande."
+  },
+  {
+    "verifie": false,
+    "details": "Le contenu relu ne correspond pas au contenu demande."
+  },
+  {
+    "verifie": false,
+    "details": "Lecture de verification echouee : Erreur : fichier introuvable."
+  },
+  {
+    "verifie": null,
+    "details": "Aucune verification specifique disponible pour cet outil."
+  }
+]
