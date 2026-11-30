@@ -1,5 +1,16 @@
 import json
+import shutil
 import subprocess
+
+MESSAGE_HORS_TERMUX = (
+    "Cette action ne marche que sur ton téléphone (dans Termux), "
+    "pas sur le site."
+)
+
+
+def _commande_disponible(nom):
+    """Vrai si la commande Termux est installée sur cette machine."""
+    return shutil.which(nom) is not None
 
 
 def _run_command(cmd):
@@ -23,6 +34,8 @@ def _run_command(cmd):
 
 def lire_batterie():
     """Lit le statut de la batterie via termux‑battery‑status."""
+    if not _commande_disponible("termux-battery-status"):
+        return MESSAGE_HORS_TERMUX
     output = _run_command(["termux-battery-status"])
     if isinstance(output, tuple):
         return output[1]
@@ -39,6 +52,8 @@ def lire_batterie():
 
 def regler_volume(niveau):
     """Règle le volume du flux music entre 0 et le maximum disponible."""
+    if not _commande_disponible("termux-volume"):
+        return MESSAGE_HORS_TERMUX
     if not isinstance(niveau, int):
         return "Erreur : le niveau doit être un entier."
 
@@ -87,6 +102,8 @@ def regler_volume(niveau):
 
 def lampe_torche(etat):
     """Allume ou éteint la lampe torche."""
+    if not _commande_disponible("termux-torch"):
+        return MESSAGE_HORS_TERMUX
     if etat not in ("on", "off"):
         return "Erreur : état invalide, utilisez 'on' ou 'off'."
 
@@ -99,6 +116,8 @@ def lampe_torche(etat):
 
 def envoyer_notification(titre, texte):
     """Envoie une notification via termux‑notification."""
+    if not _commande_disponible("termux-notification"):
+        return MESSAGE_HORS_TERMUX
     if not isinstance(titre, str) or not isinstance(texte, str):
         return "Erreur : titre et texte doivent être des chaînes."
 
@@ -116,6 +135,8 @@ def envoyer_notification(titre, texte):
 
 def lire_presse_papiers():
     """Lit le contenu du presse‑papiers."""
+    if not _commande_disponible("termux-clipboard-get"):
+        return MESSAGE_HORS_TERMUX
     output = _run_command(["termux-clipboard-get"])
     if isinstance(output, tuple):
         return output[1]
@@ -129,6 +150,8 @@ if __name__ == "__main__":
 
 def regler_luminosite(niveau):
     """Règle la luminosité de l'écran entre 0 et 255 via termux-brightness."""
+    if not _commande_disponible("termux-brightness"):
+        return MESSAGE_HORS_TERMUX
     if not isinstance(niveau, int):
         return "Erreur : le niveau doit être un entier."
     if not (0 <= niveau <= 255):
@@ -143,6 +166,8 @@ def regler_luminosite(niveau):
 
 def lire_wifi():
     """Lit les informations de connexion Wi‑Fi via termux-wifi-connectioninfo."""
+    if not _commande_disponible("termux-wifi-connectioninfo"):
+        return MESSAGE_HORS_TERMUX
     output = _run_command(["termux-wifi-connectioninfo"])
     if isinstance(output, tuple):
         return output[1]
@@ -158,6 +183,8 @@ def lire_wifi():
 
 def lire_notifications():
     """Liste les notifications récentes via termux-notification-list (max 10)."""
+    if not _commande_disponible("termux-notification-list"):
+        return MESSAGE_HORS_TERMUX
     output = _run_command(["termux-notification-list"])
     if isinstance(output, tuple):
         return output[1]
