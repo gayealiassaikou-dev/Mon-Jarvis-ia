@@ -313,14 +313,18 @@ class AIProvidersMixin:
 
         contents.append({"role": "user", "parts": [{"text": message}]})
 
-        payload = {"contents": contents, "tools": _convertir_outils_gemini(self._obtenir_outils_autorises())}
-        payload["generationConfig"] = {"temperature": 0.1}
+        # Gemini refuse une liste ``functionDeclarations`` vide : sans outil
+        # autorise, on n'envoie donc aucune declaration d'outil.
+        outils = self._obtenir_outils_autorises()
+        payload = {"contents": contents}
+        if outils:
+            payload["tools"] = _convertir_outils_gemini(outils)
         payload["generationConfig"] = {"temperature": 0.1}
         if contexte:
             payload["systemInstruction"] = {"parts": [{"text": contexte}]}
 
         # Forcer l'appel d'outil au premier tour si mode_action
-        if self.mode_action:
+        if outils and self.mode_action:
             payload["toolConfig"] = {
                 "functionCallingConfig": {"mode": "ANY"}
             }
@@ -400,6 +404,16 @@ class AIProvidersMixin:
                 payload["contents"] = contents
             else:
                 textes = [p.get("text", "") for p in candidat.get("parts", [])]
+
+                # En mode action, un premier tour qui ne contient aucun
+                # appel d'outil est du bavardage : on ne le prend pas pour
+                # la reponse finale. Le routeur essaie alors un autre
+                # fournisseur (aucune action n'a encore ete engagee).
+                if self.mode_action and iteration == 0:
+                    raise Exception(
+                        "Gemini a repondu en texte au lieu d'appeler un outil."
+                    )
+
                 return "".join(textes)
 
         raise Exception("Trop d'appels d'outils enchaines (Gemini).")
