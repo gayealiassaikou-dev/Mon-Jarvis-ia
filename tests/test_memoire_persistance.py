@@ -12,6 +12,7 @@ import stat
 import pytest
 
 from core import memory_index
+from core import memory_manager as module_memoire
 from core.memory_manager import (
     ETAT_ABSENT,
     ETAT_ABSENT_INDEX_NON_VIDE,
@@ -189,7 +190,10 @@ class TestRefusDEcriture:
 
 
 class TestAbsenceAvecIndex:
-    def test_index_non_vide_interdit_la_creation_dune_memoire_vide(self, tmp_path):
+    def test_index_non_vide_interdit_la_creation_sur_termux(self, tmp_path, monkeypatch):
+        # Sur le telephone, une absence de memory.json avec un index rempli
+        # peut signifier une perte locale : on refuse de recreer une memoire.
+        monkeypatch.setattr(module_memoire, "_execution_termux", lambda: True)
         assert memory_index.indexer_echange("question reelle", "reponse reelle") is True
         chemin = chemin_memoire(tmp_path)
         assert not chemin.exists()
@@ -210,6 +214,31 @@ class TestAbsenceAvecIndex:
         assert gestionnaire.etat_chargement == ETAT_ABSENT
         # L'initialisation ne cree aucun index : elle ne peut donc rien effacer.
         assert memory_index.etat_index() == ("absent", 0)
+
+    def test_deploiement_neuf_index_versionne_cree_une_memoire_vide(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        # Serveur (Velixir) : memory.json est ignore par Git, memory_index.db
+        # est versionne. Aucun fichier de memoire n'existe, on en cree un vide
+        # sans effacer ni modifier l'index.
+        monkeypatch.setattr(module_memoire, "_execution_termux", lambda: False)
+        assert memory_index.indexer_echange("question deja indexee", "reponse") is True
+        assert memory_index.etat_index() == ("ok", 1)
+        chemin = chemin_memoire(tmp_path)
+        assert not chemin.exists()
+
+        gestionnaire = MemoryManager()
+
+        assert gestionnaire.etat_chargement == ETAT_ABSENT
+        assert gestionnaire.creation_initiale is True
+        assert gestionnaire.est_disponible() is True
+        assert set(gestionnaire.memoire) == set(CATEGORIES)
+        assert chemin.exists()
+        assert memory_index.etat_index() == ("ok", 1)
+        assert "initialisation d'une memoire neuve" in caplog.text
+
+        gestionnaire.ajouter_echange("question serveur", "reponse serveur")
+        assert memory_index.etat_index() == ("ok", 2)
 
 
 class TestIndexJamaisEfface:

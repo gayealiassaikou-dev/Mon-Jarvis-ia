@@ -27,6 +27,20 @@ ETAT_ABSENT_INDEX_NON_VIDE = "absent_index_non_vide"
 logger = logging.getLogger(__name__)
 
 
+def _execution_termux():
+    """Vrai sur Termux, ou l'absence de memory.json peut etre une perte locale.
+
+    Sur un serveur ou dans un conteneur (Velixir, CI), ``memory.json`` est
+    ignore par Git : son absence est normale et ne doit pas bloquer la
+    premiere initialisation. Sur le telephone, l'absence du fichier alors que
+    l'index contient des echanges reste traitee comme une anomalie.
+    """
+    return (
+        "com.termux" in os.environ.get("PREFIX", "")
+        or os.path.isdir("/data/data/com.termux")
+    )
+
+
 class ErreurMemoire(Exception):
     """Erreur de persistance de la memoire, toujours signalee."""
 
@@ -114,6 +128,20 @@ class MemoryManager:
         if etat == ETAT_ABSENT:
             etat_index, nombre, erreur_index = self._verifier_index_avant_creation()
             if etat_index == "ok" and nombre:
+                if not _execution_termux():
+                    # Deploiement neuf : l'index est versionne mais memory.json
+                    # est ignore par Git. Aucun fichier de memoire n'existe
+                    # (rien n'est ecrase) : on initialise une memoire vide.
+                    self.etat_chargement = ETAT_ABSENT
+                    self.creation_initiale = True
+                    logger.warning(
+                        "Fichier de memoire absent (%s) sur un deploiement sans "
+                        "memoire locale, alors que l'index contient %d "
+                        "echange(s) : initialisation d'une memoire neuve. "
+                        "Aucun fichier existant n'est ecrase et l'index n'est "
+                        "ni efface ni modifie.", self.chemin, nombre,
+                    )
+                    return {}
                 self.etat_chargement = ETAT_ABSENT_INDEX_NON_VIDE
                 raise MemoireEndommagee(
                     "Fichier de memoire absent alors que l'index de recherche "
