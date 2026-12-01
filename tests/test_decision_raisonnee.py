@@ -126,5 +126,109 @@ class TestDecisionRaisonnee(unittest.TestCase):
         self.assertNotIn("decision_raisonnee", resultat)
 
 
+DECISION_COMPLEXE = {
+    "agent": "00_directeur_ia",
+    "complexite": "complexe",
+    "analyse": {
+        "difficulte": "elevee",
+        "risques": "faible",
+        "validation_requise": False,
+        "resume": "lire config puis corriger et tester",
+    },
+    "outils_suggeres": [],
+    "raisonnement": {
+        "objectifs": [
+            "lis le fichier config.json",
+            "corrige le bug",
+            "lance les tests",
+        ],
+        "clarification_necessaire": False,
+        "clarification": None,
+    },
+}
+
+DEMANDE_COMPLEXE = (
+    "lis le fichier config.json puis corrige le bug et lance les tests"
+)
+
+
+class TestPlanificationSansMotPlanifie(unittest.TestCase):
+    """Une demande complexe est planifiee sans le mot "planifie" (manque 1)."""
+
+    def _jarvis(self, decision):
+        from core.jarvis import Jarvis
+
+        jarvis = Jarvis()
+        jarvis.decision_engine = Mock()
+        jarvis.decision_engine.decider.return_value = decision
+        return jarvis
+
+    def test_demande_complexe_cree_un_plan_sans_mot_planifie(self):
+        from core.mission_manager import MissionManager
+
+        jarvis = self._jarvis(DECISION_COMPLEXE)
+        with patch.object(
+            jarvis.command_manager, "traiter", return_value="Commande inconnue"
+        ), patch("core.deterministic_actions.tenter", return_value=None), patch.object(
+            jarvis.local_brain, "repondre", return_value=None
+        ), patch(
+            "core.mission_planner._appeler_llm",
+            side_effect=RuntimeError("hors ligne"),
+        ):
+            reponse = jarvis.traiter_commande(
+                DEMANDE_COMPLEXE, retourner_reponse=True
+            )
+
+        self.assertIn("planifiee en", reponse)
+        self.assertIn("source : local", reponse)
+        self.assertNotIn("planifie ", DEMANDE_COMPLEXE.casefold())
+
+        missions = MissionManager().lister_missions()
+        self.assertEqual(len(missions), 1)
+        sous_taches = MissionManager().obtenir_sous_taches(missions[0]["id"])
+        self.assertGreaterEqual(len(sous_taches), 2)
+
+    def test_demande_simple_n_est_pas_planifiee(self):
+        from core.jarvis import Jarvis
+
+        decision_simple = {
+            "agent": "01_developpeur",
+            "complexite": "simple",
+            "analyse": {
+                "difficulte": "faible",
+                "risques": "faible",
+                "validation_requise": False,
+                "resume": "explique une API",
+            },
+            "outils_suggeres": [],
+            "raisonnement": {
+                "objectifs": ["explique ce qu'est une API"],
+                "clarification_necessaire": False,
+            },
+        }
+
+        self.assertFalse(Jarvis._demande_complexe_a_planifier(decision_simple))
+        self.assertEqual(
+            Jarvis._demande_complexe_a_planifier(DECISION_COMPLEXE), True
+        )
+
+    def test_planificateur_en_panne_ne_plante_pas(self):
+        jarvis = self._jarvis(DECISION_COMPLEXE)
+        with patch.object(
+            jarvis.command_manager, "traiter", return_value="Commande inconnue"
+        ), patch("core.deterministic_actions.tenter", return_value=None), patch.object(
+            jarvis.local_brain, "repondre", return_value=None
+        ), patch(
+            "core.mission_planner.planifier",
+            side_effect=RuntimeError("planificateur casse"),
+        ):
+            reponse = jarvis.traiter_commande(
+                DEMANDE_COMPLEXE, retourner_reponse=True
+            )
+
+        self.assertIn("Erreur planification", reponse)
+        self.assertIn("RuntimeError", reponse)
+
+
 if __name__ == "__main__":
     unittest.main()

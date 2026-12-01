@@ -137,6 +137,53 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         with open(chemin, "r", encoding="utf-8") as fichier:
             return json.load(fichier)
 
+    @staticmethod
+    def _demande_complexe_a_planifier(decision):
+        """Vrai pour une demande multi-objectifs jugee complexe."""
+        if not isinstance(decision, dict):
+            return False
+        objectifs = (decision.get("raisonnement") or {}).get("objectifs") or []
+        return (
+            decision.get("complexite") == "complexe"
+            and len(objectifs) >= 2
+        )
+
+    def _planifier_si_demande_complexe(self, commande, decision):
+        """Cree et planifie une mission pour une demande multi-objectifs.
+
+        Ne jamais executer la mission ici : les validations existantes
+        (mission_runner / subtask_executor) restent seules maitresses de
+        l'execution. Un echec du planificateur est signale, jamais leve ;
+        si l'IA est indisponible, le planificateur bascule sur
+        ``mission_planner._plan_local``.
+        """
+        try:
+            from core.mission_manager import MissionManager as _MM
+            _mm = _MM()
+            _mission = _mm.creer_mission(
+                nom=(decision.get("analyse") or {}).get("resume") or commande,
+                objectif=commande,
+                priorite="normale",
+            )
+            _mm.mettre_a_jour_statut(_mission["id"], "en_cours")
+            from core.mission_planner import planifier as _planifier
+            _plan = _planifier(_mission["id"])
+            if _plan.get("ok"):
+                return (
+                    f"Mission {_mission['id']} planifiee en "
+                    f"{_plan['nb']} sous-taches "
+                    f"(source : {_plan.get('source', 'inconnue')}). "
+                    "Aucune execution automatique : lance "
+                    "`python -m core.mission_runner --max 1`."
+                )
+            _mm.mettre_a_jour_statut(_mission["id"], "bloquee")
+            return (
+                f"Mission {_mission['id']} creee mais "
+                f"planification echouee : {_plan.get('erreur')}"
+            )
+        except Exception as erreur:
+            return f"Erreur planification : {type(erreur).__name__}: {erreur}"
+
     def traiter_commande(self, commande, retourner_reponse=False,
                          activity_tracker=None, demande_id=None,
                          agent_force=None, on_chunk=None,
@@ -472,6 +519,22 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 self.memory_manager.ajouter_echange(commande, question)
                 if retourner_reponse:
                     return question
+                return
+
+            # Demande complexe (plusieurs objectifs distincts) : planifier
+            # sans attendre le mot "planifie". La mission n'est jamais
+            # executee ici : les validations existantes restent seules
+            # maitresses de l'execution (mission_runner / subtask_executor).
+            if (
+                not agent_force
+                and self._demande_complexe_a_planifier(decision)
+            ):
+                msg = self._planifier_si_demande_complexe(commande, decision)
+                print(msg)
+                self.logger.enregistrer(f"[PLANIFIER] {msg}")
+                self.memory_manager.ajouter_echange(commande, msg)
+                if retourner_reponse:
+                    return msg
                 return
 
             agent = decision["agent"]
