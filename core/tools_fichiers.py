@@ -439,6 +439,14 @@ def ecrire_fichier(chemin, contenu):
     if not isinstance(contenu, str):
         return "Erreur : le contenu du fichier doit être du texte."
 
+    # Sauvegarde automatique avant toute modification d'un fichier existant.
+    # Best-effort : une copie impossible ne bloque pas l'ecriture validee.
+    try:
+        from core.sauvegardes import sauvegarder_avant_ecriture
+        sauvegarder_avant_ecriture(chemin_reel, DOSSIER_AUTORISE)
+    except Exception:
+        pass
+
     try:
         fd = os.open(chemin_reel, _drapeaux_ouverture(os.O_RDWR))
     except FileNotFoundError:
