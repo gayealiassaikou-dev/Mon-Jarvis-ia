@@ -1,8 +1,21 @@
+import os
 import threading
 
 from core.continuite import reprendre_si_ia_revenue
 from core.demarrage import recuperer_etat_rapide
 from core.quotas import restaurer_blocages
+from core.reprise import _lire_attente
+
+
+def mode_hors_ligne():
+    """Vrai si l'utilisateur demande explicitement un demarrage sans reseau.
+
+    Pose ``JARVIS_HORS_LIGNE=1`` (ou ``true``/``oui``) pour demarrer Jarvis
+    sans aucune tentative vers Supabase : l'etat local est affiche et la
+    file de reprise reste intacte.
+    """
+    valeur = os.environ.get("JARVIS_HORS_LIGNE", "").strip().casefold()
+    return valeur in ("1", "true", "oui", "yes", "on")
 
 
 def _trouver_routeur(jarvis):
@@ -15,6 +28,17 @@ def _trouver_routeur(jarvis):
 
 def demarrer_memoire(jarvis, attente=10):
     resultat = {}
+
+    # Garde-fou hors ligne : aucune tentative reseau, aucun blocage.
+    if mode_hors_ligne():
+        try:
+            en_attente = len(_lire_attente())
+        except Exception:
+            en_attente = 0
+        print("[Mémoire] hors ligne :", en_attente,
+              "point(s) gardé(s) en local.")
+        return {"hors_ligne": True, "en_attente": en_attente}
+
     routeur = _trouver_routeur(jarvis)
 
     def travail():
