@@ -181,5 +181,39 @@ class TestFormatsEtRevision(unittest.TestCase):
                 self.assertIn("Ne repete pas", revision)
 
 
+class TestCapaciteNonCouverte(unittest.TestCase):
+    """Detection deterministe des actions hors perimetre."""
+
+    def test_virement_bancaire_non_couvert(self):
+        analyse = reasoning.analyser(
+            "fais un virement bancaire depuis mon compte"
+        )
+        self.assertTrue(analyse["capacite_non_couverte"])
+
+    def test_torche_couverte(self):
+        analyse = reasoning.analyser("allume la torche")
+        self.assertFalse(analyse["capacite_non_couverte"])
+
+    def test_correction_de_fichier_couverte(self):
+        analyse = reasoning.analyser("corrige le fichier a.py")
+        self.assertFalse(analyse["capacite_non_couverte"])
+
+    def test_demandes_gerees_jamais_signalees(self):
+        demandes = (
+            "quelle heure est-il",
+            "liste mes projets",
+            "mémorise que j'aime le café",
+            "quel est le niveau de la batterie",
+            "cherche les actualités sur le Sénégal",
+            "supprime le dossier data",
+            "corrige-le",
+        )
+        for demande in demandes:
+            with self.subTest(demande=demande):
+                self.assertFalse(
+                    reasoning.analyser(demande)["capacite_non_couverte"]
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -174,6 +174,20 @@ _CIBLE_CONCRETE_RE = re.compile(
     r"|`[^`]{1,80}`"                        # `cible`
 )
 
+# Capacites reellement couvertes par les outils/agents de Sam Sarr.
+# Sert uniquement a detecter une action hors perimetre : aucune permission
+# n'en est deduite.
+_CAPACITES_CONNUES_RE = re.compile(
+    r"\b(?:heure|date|projets?|taches?|memoire|souvenirs?|historique|"
+    r"github|git|repository|depot|fichiers?|dossiers?|code|python|"
+    r"scripts?|programmes?|sites?|web|html|css|javascript|recherche|"
+    r"recherches?|internet|actualites?|batterie|volume|torche|lampe|"
+    r"wifi|wi-fi|notifications?|luminosite|presse-papiers|clipboard|"
+    r"missions?|planification|plan|agents?|tests?|securite|design|"
+    r"logo|business|clients?|architecture|telephone|termux|api|flask|"
+    r"serveur|donnees|sql|pdf)\b"
+)
+
 _CHOIX_RE = re.compile(
     r"\b(?:ou bien|soit|alternative|autre solution|quelle solution|"
     r"lequel|laquelle|lesquels|lesquelles|mieux|meilleur|choisir entre)\b"
@@ -636,6 +650,20 @@ def analyser(demande, historique=None):
 
     contraintes = _extraire_contraintes(texte, type_demande, risques)
 
+    # Action hors perimetre : ordre unique, sans agent ni capacite connue.
+    # Les demandes deja gerees (heure, projets, memoire, telephone,
+    # fichiers, recherche, code) ne sont jamais signalees ici, et une
+    # demande ambigue reste une clarification, pas une limite.
+    capacite_non_couverte = bool(
+        type_demande == "action"
+        and len(objectifs) <= 1
+        and recommandation is None
+        and not destructif
+        and not manques
+        and not _CAPACITES_CONNUES_RE.search(normalise)
+        and not _agent_par_theme(texte)
+    )
+
     if type_demande in ("action", "planification"):
         verifications = list(_VERIFICATIONS_ACTION)
     else:
@@ -662,6 +690,7 @@ def analyser(demande, historique=None):
         "destructif": destructif,
         "negation_destructive": negation_destructive,
         "agent_recommande": recommandation,
+        "capacite_non_couverte": capacite_non_couverte,
         "strategie": _strategie(type_demande, complexite)[:MAX_ETAPES],
         "options": _options(texte, type_demande),
         "verifications": verifications,

@@ -334,6 +334,9 @@ class DecisionCoreMixin:
                         "clarification_necessaire", False
                     ),
                     "clarification": analyse_raisonnement.get("clarification"),
+                    "capacite_non_couverte": analyse_raisonnement.get(
+                        "capacite_non_couverte", False
+                    ),
                     "strategie": analyse_raisonnement.get("strategie", []),
                     "coherence": incoherences,
                 },
@@ -433,6 +436,9 @@ class DecisionCoreMixin:
                     "clarification_necessaire", False
                 ),
                 "clarification": analyse.get("clarification"),
+                "capacite_non_couverte": analyse.get(
+                    "capacite_non_couverte", False
+                ),
                 "strategie": analyse.get("strategie", []),
                 "coherence": [],
             },

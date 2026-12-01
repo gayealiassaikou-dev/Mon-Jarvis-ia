@@ -521,6 +521,26 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                     return question
                 return
 
+            # Action hors de ses capacites : repondre sans mission ni IA.
+            if raisonnement.get("capacite_non_couverte"):
+                msg = (
+                    "Je ne peux pas faire ça : cette action ne fait pas "
+                    "partie de ce que je sais faire. Je peux par contre "
+                    "t'aider sur le code et les fichiers du projet, les "
+                    "recherches web, la mémoire, les projets et les tâches, "
+                    "les missions planifiées, ou les actions du téléphone "
+                    "(batterie, torche, volume, Wi-Fi). Dis-moi laquelle et "
+                    "je m'en occupe."
+                )
+                self.logger.enregistrer(
+                    "[CAPACITE] Demande hors perimetre : reponse sans action."
+                )
+                self.memory_manager.ajouter_echange(commande, msg)
+                print(msg)
+                if retourner_reponse:
+                    return msg
+                return
+
             # Demande complexe (plusieurs objectifs distincts) : planifier
             # sans attendre le mot "planifie". La mission n'est jamais
             # executee ici : les validations existantes restent seules
