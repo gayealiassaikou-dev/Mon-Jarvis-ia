@@ -49,7 +49,7 @@ class CommandManager:
             return "Je suis Sam Sarr, ton assistant IA personnel."
 
         elif commande == "agents":
-            return "12 agents disponibles : Directeur IA, Développeur, Designer, Recherche, Business, Architecte IA, Mémoire, Automatisation, Testeur, Sécurité, Assistant vocal, Gestionnaire d'outils."
+            return "13 agents disponibles : Directeur IA, Développeur, Designer, Recherche, Business, Architecte IA, Mémoire, Automatisation, Testeur, Sécurité, Assistant vocal, Gestionnaire d'outils, Documentation."
 
         elif commande == "memoire":
             return "La memoire de Sam Sarr est active."

@@ -74,6 +74,11 @@ PERMISSIONS_AGENTS = {
         "lister_projets", "lister_taches", "lire_fichier", "lister_fichiers",
         "memoriser_info", "rechercher_souvenir",
         "executer_tests_python", "diagnostiquer_code_python"
+    ],
+
+    "12_documentation_ia": [
+        "lire_fichier", "lister_fichiers", "analyser_projet",
+        "generer_documentation", "git_log", "lire_pdf"
     ]
 }
 

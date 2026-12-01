@@ -90,4 +90,5 @@ DESCRIPTIONS_AGENTS = {
     "09_securite_ia": "Risques, permissions, secrets, dependances, securite.",
     "10_assistant_vocal_ia": "Voix et controle Android : batterie, volume, luminosite, wifi, notifications, presse-papiers.",
     "11_gestionnaire_outils_ia": "Gere et selectionne les outils disponibles selon la demande.",
+    "12_documentation_ia": "Documentation technique, architecture decrite, guides et rapports verifiables.",
 }
