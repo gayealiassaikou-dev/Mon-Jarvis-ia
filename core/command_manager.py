@@ -3,6 +3,38 @@ from datetime import datetime
 
 class CommandManager:
 
+    # Verbe media sans ambiguite : "joue ..." lance toujours la lecture.
+    VERBES_MEDIA_PURS = re.compile(r"\b(?:joue|joues|jouer|play)\b")
+
+    # Verbes ambigus : ils ne lancent la lecture que si un mot media est present.
+    VERBES_MEDIA_AMBIGUS = re.compile(
+        r"\b(?:lance|lancent|lancer|mets|met|mettre|ecoute|écoute|ecouter|écouter"
+        r"|cherche|trouve)\b"
+    )
+
+    # Mots qui designent explicitement un contenu media.
+    # "titre" est volontairement absent : trop courant ("le titre du document").
+    MOTS_MEDIA = re.compile(
+        r"\b(?:musique|musiques|chanson|chansons|morceau|morceaux"
+        r"|clip|clips|vidéo|vidéos|video|videos|playlist|playlists|album|albums"
+        r"|youtube|you tube)\b"
+    )
+
+    @classmethod
+    def _est_demande_media(cls, commande):
+        """Vrai seulement si la phrase demande vraiment un contenu media.
+
+        "joue" suffit a lui seul ; "lance", "mets" et "ecoute" sont trop
+        courants ("lance les tests", "mets a jour", "ecoute le rapport") et
+        exigent donc un mot media dans la phrase.
+        """
+        commande = str(commande).lower()
+        if cls.VERBES_MEDIA_PURS.search(commande):
+            return True
+        if not cls.MOTS_MEDIA.search(commande):
+            return False
+        return bool(cls.VERBES_MEDIA_AMBIGUS.search(commande))
+
     def traiter(self, commande):
         commande = commande.lower().strip()
         commande = commande.replace("’", "'")
@@ -77,18 +109,22 @@ class CommandManager:
         elif commande == "aide":
             return "Commandes disponibles : bonjour, qui es-tu, agents, memoire, version, heure, date, aide. Je sais aussi calculer (ex : combien font 12 fois 7). Pour la musique et les vidéos, vous pouvez dire : 'joue [titre]', 'mets la musique [titre]', 'cherche la vidéo [titre]', etc. Ajoutez 'populaire' pour des résultats tendances."
 
-        elif (
-            # Verbes medias purs : joue, mets, lance, play
-            re.search(r"\b(?:joue|mets|lance|play)\b", commande)
-            # OU verbes ambigus + mot media
-            or (
-                re.search(r"\b(?:cherche|trouve)\b", commande)
-                and re.search(r"\b(?:musique|chanson|vidéo|video|clip|playlist|morceau|album)\b", commande)
-            )
-        ):
+        elif self._est_demande_media(commande):
             # Retirer le verbe et les mots medias pour extraire la query
-            q = re.sub(r"^.*?\b(?:joue|mets|lance|play|cherche|trouve)\b", "", commande, count=1)
-            q = re.sub(r"\b(?:moi|une|la|le|les|des|du|de|une|musique|chanson|vidéo|video|clip|playlist|morceau|album|youtube|sur)\b", " ", q)
+            q = re.sub(
+                r"^.*?\b(?:joue|joues|jouer|play|lance|lancent|lancer|mets|met|mettre"
+                r"|ecoute|écoute|ecouter|écouter|cherche|trouve)\b",
+                "",
+                commande,
+                count=1,
+            )
+            q = re.sub(
+                r"\b(?:moi|une|la|le|les|des|du|de|musique|musiques|chanson|chansons"
+                r"|morceau|morceaux|titre|titres|clip|clips|vidéo|vidéos|video|videos"
+                r"|playlist|playlists|album|albums|youtube|you|tube|sur)\b",
+                " ",
+                q,
+            )
             q = re.sub(r"\s+", " ", q).strip(" ,.!?;:-")
             if q:
                 return self._traiter_media(q)
