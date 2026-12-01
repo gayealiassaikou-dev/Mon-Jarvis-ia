@@ -117,6 +117,28 @@ class CoordinationManager:
             "correction": correction
         }
 
+    def preparer_equipe(self, taches, agents_disponibles=None):
+        """Distribue des taches selon les competences (deterministe)."""
+        from core.equipe_agents import distribuer
+
+        repartition = distribuer(taches, agents_disponibles)
+        self.logger.enregistrer(
+            "[Coordination] Equipe : %d tache(s) attribuee(s), %d refusee(s)."
+            % (len(repartition["attribuees"]), len(repartition["refusees"]))
+        )
+        return repartition
+
+    def controler_avant_livraison(self, resultats, verificateur=None):
+        """Controle les resultats d'agents avant toute validation."""
+        from core.equipe_agents import controler_resultats
+
+        controle = controler_resultats(resultats, verificateur)
+        self.logger.enregistrer(
+            "[Coordination] Controle : %d valide(s), %d refuse(s)."
+            % (len(controle["valides"]), len(controle["refuses"]))
+        )
+        return controle
+
     def livrer(self, reponse, mission_id=None):
         if mission_id:
             self.logger.enregistrer(f"[Coordination] Livraison du resultat pour mission {mission_id}.")
