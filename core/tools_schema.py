@@ -462,6 +462,7 @@ OUTILS_LECTURE_SEULE = frozenset({
     "obtenir_projet_actif",
     "rechercher_web", "rechercher_souvenir",
     "github_lister_repos", "github_lire_fichier", "lire_pdf", "lire_page_web",
+    "analyser_projet", "git_statut", "git_diff", "git_log",
 })
 
 FONCTIONS_DISPONIBLES = {
@@ -564,3 +565,117 @@ OUTILS.append({
     }
 })
 FONCTIONS_DISPONIBLES["creer_site_web"] = creer_site_web
+
+# Phase 3 : analyse de projet, documentation technique et Git en lecture seule.
+from core.outils_projet_analyse import (
+    analyser_projet, generer_documentation,
+)
+from core.outils_git_lecture import git_statut, git_diff, git_log
+
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "analyser_projet",
+        "description": (
+            "Analyse un projet en lecture seule : fichiers par langage, "
+            "dependances, points d'entree et points faibles (TODO, except nus, "
+            "tests). Ne modifie rien et n'appelle aucune IA."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chemin": {
+                    "type": "string",
+                    "description": "Dossier du projet (defaut : racine du depot)",
+                }
+            },
+            "required": [],
+        },
+    },
+})
+FONCTIONS_DISPONIBLES["analyser_projet"] = analyser_projet
+
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "generer_documentation",
+        "description": (
+            "Genere une documentation technique markdown a partir du code "
+            "present, dans espace_travail/. Aucune IA, aucune modification du "
+            "code analyse."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chemin": {
+                    "type": "string",
+                    "description": "Dossier du projet a documenter",
+                },
+                "sortie": {
+                    "type": "string",
+                    "description": (
+                        "Fichier markdown dans espace_travail/ "
+                        "(defaut : espace_travail/DOCUMENTATION.md)"
+                    ),
+                },
+            },
+            "required": [],
+        },
+    },
+})
+FONCTIONS_DISPONIBLES["generer_documentation"] = generer_documentation
+
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "git_statut",
+        "description": (
+            "Etat Git du depot (branche et fichiers modifies), en lecture "
+            "seule. Aucune commande d'ecriture Git n'est disponible."
+        ),
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    },
+})
+FONCTIONS_DISPONIBLES["git_statut"] = git_statut
+
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "git_diff",
+        "description": (
+            "Diff Git des modifications non commitees, en lecture seule."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "nombre_lignes": {
+                    "type": "integer",
+                    "description": "Lignes de diff affichees (1 a 500, defaut 120)",
+                }
+            },
+            "required": [],
+        },
+    },
+})
+FONCTIONS_DISPONIBLES["git_diff"] = git_diff
+
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "git_log",
+        "description": (
+            "Derniers commits du depot, en lecture seule (1 a 50)."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "nombre": {
+                    "type": "integer",
+                    "description": "Nombre de commits (1 a 50, defaut 10)",
+                }
+            },
+            "required": [],
+        },
+    },
+})
+FONCTIONS_DISPONIBLES["git_log"] = git_log

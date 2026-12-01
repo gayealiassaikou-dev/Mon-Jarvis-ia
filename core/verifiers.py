@@ -25,6 +25,10 @@ OUTILS_LECTURE_INTERNE = frozenset({
     "lister_fichiers",
     "lister_projets",
     "lister_taches",
+    "analyser_projet",
+    "git_statut",
+    "git_diff",
+    "git_log",
 })
 
 OUTILS_LECTURE_EXTERNE = frozenset({
@@ -81,6 +85,7 @@ class VerifiersMixin(VerifiersGithubMixin):
             "supprimer_dossier": self._verifier_supprimer_dossier,
             "definir_projet_actif": self._verifier_definir_projet_actif,
             "ecrire_fichier": self._verifier_ecrire_fichier,
+            "generer_documentation": self._verifier_generer_documentation,
         }
 
     def _verifier_resultat_outil(self, nom_fonction, arguments, resultat):
@@ -315,6 +320,37 @@ class VerifiersMixin(VerifiersGithubMixin):
         return {
             "verifie": True,
             "details": "Le fichier a ete relu et son contenu correspond exactement a la demande."
+        }
+
+    def _verifier_generer_documentation(self, arguments, resultat):
+        """Preuve reelle : le fichier produit est relu et controle."""
+        if isinstance(resultat, str) and resultat.startswith("Erreur"):
+            return {
+                "verifie": False,
+                "details": f"La generation de documentation a echoue : {resultat}",
+            }
+
+        sortie = (arguments or {}).get("sortie") or "espace_travail/DOCUMENTATION.md"
+        contenu = lire_fichier(sortie)
+
+        if not isinstance(contenu, str) or contenu.startswith("Erreur"):
+            return {
+                "verifie": False,
+                "details": f"Documentation illisible apres generation : {contenu}",
+            }
+
+        if "# Documentation technique" not in contenu:
+            return {
+                "verifie": False,
+                "details": "Le fichier produit n'est pas une documentation technique.",
+            }
+
+        return {
+            "verifie": True,
+            "details": (
+                "La documentation a ete relue dans %s et son en-tete attendu "
+                "est present." % sortie
+            ),
         }
 
     # ------------------------------------------------------------------

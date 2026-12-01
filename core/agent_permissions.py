@@ -8,7 +8,9 @@ TOUS_LES_OUTILS = [
     "memoriser_info", "rechercher_souvenir", "executer_tests_python",
     "lire_batterie", "regler_volume", "lampe_torche",
     "envoyer_notification", "lire_presse_papiers",
-    "definir_projet_actif", "obtenir_projet_actif", "gerer_musique", "executer_programme_python", "reparer_syntaxe_python", "diagnostiquer_code_python", "analyser_erreur_python", "corriger_code_python", "regler_luminosite", "lire_wifi", "lire_notifications", "creer_site_web"
+    "definir_projet_actif", "obtenir_projet_actif", "gerer_musique", "executer_programme_python", "reparer_syntaxe_python", "diagnostiquer_code_python", "analyser_erreur_python", "corriger_code_python", "regler_luminosite", "lire_wifi", "lire_notifications", "creer_site_web",
+    "analyser_projet", "generer_documentation",
+    "git_statut", "git_diff", "git_log"
 ]
 
 PERMISSIONS_AGENTS = {
@@ -18,7 +20,8 @@ PERMISSIONS_AGENTS = {
         "lire_fichier", "ecrire_fichier", "supprimer_fichier", "supprimer_dossier",
         "lister_fichiers", "creer_dossier",
         "github_lister_repos", "github_lire_fichier", "github_ecrire_fichier", "github_creer_repo",
-        "lire_pdf", "lire_page_web", "creer_site_web", "obtenir_projet_actif", "executer_programme_python", "reparer_syntaxe_python", "diagnostiquer_code_python", "analyser_erreur_python", "corriger_code_python"
+        "lire_pdf", "lire_page_web", "creer_site_web", "obtenir_projet_actif", "executer_programme_python", "reparer_syntaxe_python", "diagnostiquer_code_python", "analyser_erreur_python", "corriger_code_python",
+        "analyser_projet", "git_statut", "git_diff", "git_log"
     ],
 
     "02_designer": [
@@ -36,7 +39,8 @@ PERMISSIONS_AGENTS = {
 
     "05_architecte_ia": [
         "lire_fichier", "lister_fichiers", "creer_dossier",
-        "github_lister_repos", "github_lire_fichier", "obtenir_projet_actif"
+        "github_lister_repos", "github_lire_fichier", "obtenir_projet_actif",
+        "analyser_projet", "generer_documentation", "git_statut", "git_log"
     ],
 
     "06_memoire_ia": [
@@ -52,11 +56,13 @@ PERMISSIONS_AGENTS = {
     ],
 
     "08_testeur_ia": [
-        "lire_fichier", "lister_fichiers", "executer_tests_python", "executer_programme_python", "diagnostiquer_code_python", "obtenir_projet_actif"
+        "lire_fichier", "lister_fichiers", "executer_tests_python", "executer_programme_python", "diagnostiquer_code_python", "obtenir_projet_actif",
+        "analyser_projet", "git_statut", "git_diff", "git_log"
     ],
 
     "09_securite_ia": [
-        "lire_fichier", "lister_fichiers"
+        "lire_fichier", "lister_fichiers", "analyser_projet",
+        "git_statut", "git_diff", "git_log"
     ],
 
     "10_assistant_vocal_ia": [
