@@ -51,13 +51,24 @@ VARIABLE_ETAT_SECCOMP = "JARVIS_C4_SECCOMP"
 
 # --- Filtre seccomp « proot-degrade-v1 » (etape 3) ---------------------
 #
-# Table nommee des numeros de syscall AArch64 (asm-generic/unistd.h) :
-# le programme BPF ne contient aucun nombre de syscall en dur.
-# AArch64 n'utilise pas socketcall : socket/connect/sendto sont directs.
+# Tables nommees des numeros de syscall, une par architecture : le programme
+# BPF ne contient aucun nombre de syscall en dur.
+# AArch64 (asm-generic/unistd.h) et x86_64 n'utilisent pas socketcall :
+# socket/connect/sendto sont des syscalls directs.
 SYSCALLS_AARCH64 = {
     "socket": 198,
     "connect": 203,
     "sendto": 206,
+}
+SYSCALLS_X86_64 = {
+    "socket": 41,
+    "connect": 42,
+    "sendto": 44,
+}
+SYSCALLS_PAR_ARCHITECTURE = {
+    "aarch64": SYSCALLS_AARCH64,
+    "arm64": SYSCALLS_AARCH64,
+    "x86_64": SYSCALLS_X86_64,
 }
 
 # Domaines dont la creation de socket est refusee en EPERM.
@@ -76,11 +87,16 @@ DOMAINES_AUTORISES = {"AF_UNIX": 1}
 ARCHITECTURES_AUDIT = {
     "aarch64": 0xC00000B7,  # AUDIT_ARCH_AARCH64
     "arm64": 0xC00000B7,
+    "x86_64": 0xC000003E,  # AUDIT_ARCH_X86_64
 }
+# L'ABI x32 prefixe les numeros de syscall x86_64 par ce bit : sans controle
+# dedie, socket(AF_INET) en x32 contournerait le filtre.
+_X32_SYSCALL_BIT = 0x40000000
 
 # Constantes BPF classiques et retours seccomp.
 _BPF_LD_ABS = 0x20
 _BPF_JEQ = 0x15
+_BPF_JGE = 0x35
 _BPF_RET = 0x06
 _SECCOMP_RET_ALLOW = 0x7FFF0000
 _SECCOMP_RET_EPERM = 0x00050000 | errno.EPERM
@@ -114,6 +130,21 @@ def _seccomp_android_preexistant():
     return False
 
 
+def _table_syscalls(machine=None):
+    """Table des syscalls reseau filtres pour l'architecture courante."""
+    machine = (machine or platform.machine()).lower()
+    return SYSCALLS_PAR_ARCHITECTURE.get(machine, {})
+
+
+def _description_architecture(machine=None):
+    """Decrit l'architecture reelle, sans annoncer une autre ABI."""
+    machine = (machine or platform.machine()).lower()
+    audit_arch = ARCHITECTURES_AUDIT.get(machine)
+    if audit_arch is None:
+        return f"{machine} (non couverte : filtre seccomp non installable)"
+    return f"{machine} (AUDIT_ARCH=0x{audit_arch:08X})"
+
+
 def capacites():
     """Rapporte les garanties reelles du profil, sans les surestimer."""
     return {
@@ -144,9 +175,9 @@ def capacites():
                 "BPF classique construit a la main (libseccomp absent)"
             ),
             "libseccomp": False,
-            "architecture": "AArch64 (AUDIT_ARCH_AARCH64)",
+            "architecture": _description_architecture(),
             "syscalls_refuses": {
-                nom: numero for nom, numero in SYSCALLS_AARCH64.items()
+                nom: numero for nom, numero in _table_syscalls().items()
             },
             "domaines_refuses": dict(DOMAINES_REFUSES),
             "domaines_autorises": dict(DOMAINES_AUTORISES),
@@ -222,13 +253,14 @@ def _assembler(instructions):
     return bytes(programme)
 
 
-def _programme_bpf(audit_arch):
+def _programme_bpf(audit_arch, syscalls, refuser_x32=False):
     """Construit le filtre reseau ``proot-degrade-v1``.
 
     Regles (toute erreur d'architecture tue le processus au lieu de
     laisser passer un contournement par changement d'ABI) :
 
-    - arch != AUDIT_ARCH_AARCH64 -> KILL_PROCESS ;
+    - arch != audit_arch -> KILL_PROCESS ;
+    - numero de syscall x32 (>= 0x40000000) si ``refuser_x32`` -> KILL_PROCESS ;
     - connect / sendto        -> EPERM ;
     - socket(domain, ...)     -> EPERM si domain est dans DOMAINES_REFUSES ;
     - tout le reste           -> ALLOW.
@@ -238,13 +270,19 @@ def _programme_bpf(audit_arch):
         ("ins", _BPF_JEQ, "suite", "tuer", audit_arch),
         ("label", "suite"),
         ("ins", _BPF_LD_ABS, 0, 0, _DECALAGE_NR),
-        ("ins", _BPF_JEQ, "domaine", None, SYSCALLS_AARCH64["socket"]),
-        ("ins", _BPF_JEQ, "refuser", None, SYSCALLS_AARCH64["connect"]),
-        ("ins", _BPF_JEQ, "refuser", None, SYSCALLS_AARCH64["sendto"]),
+    ]
+    if refuser_x32:
+        instructions.append(
+            ("ins", _BPF_JGE, "tuer", None, _X32_SYSCALL_BIT)
+        )
+    instructions.extend([
+        ("ins", _BPF_JEQ, "domaine", None, syscalls["socket"]),
+        ("ins", _BPF_JEQ, "refuser", None, syscalls["connect"]),
+        ("ins", _BPF_JEQ, "refuser", None, syscalls["sendto"]),
         ("ins", _BPF_RET, 0, 0, _SECCOMP_RET_ALLOW),
         ("label", "domaine"),
         ("ins", _BPF_LD_ABS, 0, 0, _DECALAGE_ARG0),
-    ]
+    ])
     for domaine in DOMAINES_AUTORISES.values():
         instructions.append(("ins", _BPF_JEQ, "autoriser", None, domaine))
     for domaine in DOMAINES_REFUSES.values():
@@ -282,13 +320,19 @@ def installer_seccomp():
 
     machine = platform.machine().lower()
     audit_arch = ARCHITECTURES_AUDIT.get(machine)
-    if audit_arch is None:
+    syscalls = SYSCALLS_PAR_ARCHITECTURE.get(machine)
+    if audit_arch is None or syscalls is None:
         return _echec_seccomp(
-            f"architecture {machine} non couverte : la table de numeros de "
-            "syscall fournie est AArch64, filtre non installe"
+            f"architecture {machine} non couverte : aucune table de numeros "
+            "de syscall pour cette architecture, filtre non installe "
+            "(architectures couvertes : "
+            + ", ".join(sorted(SYSCALLS_PAR_ARCHITECTURE))
+            + ")"
         )
 
-    programme = _programme_bpf(audit_arch)
+    programme = _programme_bpf(
+        audit_arch, syscalls, refuser_x32=(machine == "x86_64")
+    )
     tampon = ctypes.create_string_buffer(programme, len(programme))
     filtre = _SockFprog(
         len(programme) // 8, ctypes.cast(tampon, ctypes.c_void_p)
