@@ -627,6 +627,21 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             except Exception:
                 pass
 
+            # Mémoire qualifiée : fiabilité indiquée et souvenirs privés
+            # réservés à l'agent mémoire.
+            try:
+                from core.memoire_qualifiee import contexte_memoire_pour_agent
+                lignes_qualifiees = contexte_memoire_pour_agent(
+                    agent, commande, limite=5
+                )
+                if lignes_qualifiees:
+                    contexte_complet += (
+                        "\n\nSouvenirs qualifiés (fiabilité indiquée) :\n"
+                        + "\n".join(ligne[:300] for ligne in lignes_qualifiees)
+                    )
+            except Exception:
+                pass
+
             historique = self.memory_manager.obtenir_historique_recent()
 
             # Le DecisionEngine choisit les outils nécessaires à cette demande.
