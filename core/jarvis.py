@@ -332,6 +332,39 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             destructif or negation_destructive or demande_informative
         )
 
+        # Chemin autonome explicite et hors ligne : la chaine supervisee
+        # (analyse, plan, correction, test, verification, rapport) est
+        # branchee ici, sans IA et sans reseau. Elle garde son propre refus
+        # par defaut des operations sensibles : jamais d'execution, jamais
+        # de mise en attente rejouable.
+        if not agent_force:
+            try:
+                from core import autonomie_jarvis as _autonomie_jarvis
+            except Exception as erreur:
+                _autonomie_jarvis = None
+                print(
+                    "[Autonome] indisponible : "
+                    f"{type(erreur).__name__}: {erreur}"
+                )
+            if (
+                _autonomie_jarvis is not None
+                and _autonomie_jarvis.est_commande_autonome(commande)
+            ):
+                try:
+                    message = _autonomie_jarvis.executer_commande(commande)
+                except Exception as erreur:
+                    message = (
+                        "Mission autonome interrompue par une erreur interne : "
+                        f"{type(erreur).__name__}: {erreur}. "
+                        "Aucun resultat n'est presente comme termine."
+                    )
+                self.logger.enregistrer("[AUTONOME] " + message[:200])
+                self.memory_manager.ajouter_echange(commande, message)
+                print(message)
+                if retourner_reponse:
+                    return message
+                return
+
         if agent_force:
             # Aucune confirmation interactive n'existe ici : une action
             # sensible est mise en attente, jamais executee, meme si un
