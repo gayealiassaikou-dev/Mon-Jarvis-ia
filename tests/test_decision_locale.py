@@ -32,6 +32,22 @@ class TestDecisionLocale(unittest.TestCase):
     def test_github_laisse_a_l_ia(self):
         self.assertIsNone(self.agent("montre mon code sur github"))
 
+    def test_commandes_git_vont_aux_outils_git(self):
+        self.d.outils_disponibles = ["git_statut", "git_diff", "git_log"]
+        attendus = {
+            "montre-moi le statut git du projet": "git_statut",
+            "git status": "git_statut",
+            "diff git": "git_diff",
+            "historique git": "git_log",
+        }
+
+        for texte, outil in attendus.items():
+            with self.subTest(texte=texte):
+                resultat = self.d._decision_locale(texte, AGENTS)
+                self.assertIsNotNone(resultat)
+                self.assertEqual(resultat["agent"], "01_developpeur")
+                self.assertEqual(resultat["outils_suggeres"], [outil])
+
     def test_demande_vague_ou_vide_laissee_a_l_ia(self):
         for t in ["bonjour comment vas-tu", "", "   ", None]:
             self.assertIsNone(self.agent(t), repr(t))

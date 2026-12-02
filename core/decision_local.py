@@ -68,6 +68,30 @@ class DecisionLocalMixin:
                     "outils_suggeres": outils_autorises,
                 }
 
+        if "git" in mots:
+            if {"historique", "log", "commits"}.intersection(mots):
+                outil_git = "git_log"
+            elif "diff" in mots:
+                outil_git = "git_diff"
+            else:
+                outil_git = "git_statut"
+            agent_git = "01_developpeur"
+            if (
+                agent_git in liste_agents
+                and outil_git in getattr(self, "outils_disponibles", [])
+            ):
+                return {
+                    "agent": agent_git,
+                    "complexite": "simple",
+                    "analyse": {
+                        "difficulte": "faible",
+                        "risques": "faible",
+                        "validation_requise": False,
+                        "resume": demande,
+                    },
+                    "outils_suggeres": [outil_git],
+                }
+
         racines_action = (
             "supprim", "efface", "cre", "ecri", "modifi", "install", "deploi",
             "lance", "execut", "lis", "ouvr", "ajout", "renomm", "deplac",

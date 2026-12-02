@@ -1,5 +1,6 @@
 import re
 import unittest
+from unittest.mock import patch
 
 from core.local_brain import LocalBrain, interpreter_argot
 
@@ -94,6 +95,26 @@ class TestLocalBrain(unittest.TestCase):
         self.assertIn("information sensible", reponse.lower())
         self.assertIn("permissions", reponse.lower())
         self.assertIn("risque de sécurité", reponse.lower())
+
+    def test_commandes_git_ne_sont_pas_interceptees_localement(self):
+        for question in (
+            "montre-moi le statut git du projet",
+            "git status",
+            "diff git",
+            "historique git",
+        ):
+            with self.subTest(question=question):
+                self.assertIsNone(self.brain.repondre(question))
+
+    def test_mes_projets_reste_repondu_localement(self):
+        with patch.object(
+            self.brain,
+            "_repondre_projets_taches",
+            return_value="Voici tes projets",
+        ) as local:
+            self.assertEqual(self.brain.repondre("mes projets"), "Voici tes projets")
+
+        local.assert_called_once()
 
 
 class TestInterpreteurArgot(unittest.TestCase):

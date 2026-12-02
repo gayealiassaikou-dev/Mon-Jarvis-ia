@@ -205,6 +205,9 @@ ACTION_BUSINESS = re.compile(
 )
 
 
+COMMANDE_GIT = re.compile(r"\bgit\b", re.IGNORECASE)
+
+
 class LocalBrain:
     """Répond sans IA. Retourne None si aucune règle ne correspond."""
 
@@ -786,6 +789,11 @@ class LocalBrain:
         t = _normaliser(commande)
         t = _corriger_fautes(t)
         if not t:
+            return None
+
+        # Les commandes Git doivent aller aux outils Git en lecture seule,
+        # jamais a la liste locale des projets (meme si le mot "projet" est la).
+        if COMMANDE_GIT.search(t):
             return None
 
         r = _calcul(t)
