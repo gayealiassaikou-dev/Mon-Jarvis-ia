@@ -49,6 +49,13 @@ class TestGeminiOutils(unittest.TestCase):
     def setUp(self):
         self.moteur = moteur.AIEngine()
         self.payloads = []
+        # Les fournisseurs sont simules : des cles factices suffisent,
+        # aucune valeur reelle n'est utilisee et aucun appel ne part.
+        self.moteur.gemini_key = "cle-gemini-de-test"
+        self.moteur.api_key = "cle-groq-de-test"
+        self.moteur.mistral_key = "cle-mistral-de-test"
+        self.moteur.openrouter_key = "cle-openrouter-de-test"
+        self.moteur.nvidia_key = "cle-nvidia-de-test"
 
     def faux_post(self, reponses):
         """Retourne un faux requests.post et memorise les payloads envoyes."""

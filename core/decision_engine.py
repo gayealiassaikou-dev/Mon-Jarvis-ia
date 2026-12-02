@@ -3,6 +3,7 @@ import json
 import requests
 from dotenv import load_dotenv
 from core.agent_permissions import filtrer_outils, TOUS_LES_OUTILS
+from core.ai_router import masquer_secrets
 
 load_dotenv()
 
@@ -53,9 +54,15 @@ class DecisionEngine(DecisionCoreMixin, DecisionLocalMixin):
                 continue
             try:
                 if provider["type"] == "gemini":
-                    url = f"{provider['url']}?key={api_key}"
+                    # La cle voyage en en-tete, jamais dans l'URL : une URL
+                    # peut apparaitre dans une exception ou un journal.
                     payload = {"contents": [{"parts": [{"text": prompt}]}]}
-                    r = requests.post(url, json=payload, timeout=(3, timeout))
+                    r = requests.post(
+                        provider["url"],
+                        headers={"x-goog-api-key": api_key},
+                        json=payload,
+                        timeout=(3, timeout),
+                    )
                     r.raise_for_status()
                     data = r.json()
                     return data["candidates"][0]["content"]["parts"][0]["text"].strip()
@@ -67,7 +74,10 @@ class DecisionEngine(DecisionCoreMixin, DecisionLocalMixin):
                     data = r.json()
                     return data["choices"][0]["message"]["content"].strip()
             except Exception as e:
-                erreurs.append(f"{provider['nom']}: {type(e).__name__} {str(e)[:80]}")
+                erreurs.append(
+                    f"{provider['nom']}: {type(e).__name__} "
+                    f"{masquer_secrets(str(e))[:80]}"
+                )
                 continue
         raise RuntimeError("DecisionEngine: aucun provider n a repondu. " + " | ".join(erreurs))
 
