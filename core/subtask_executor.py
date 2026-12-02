@@ -72,21 +72,31 @@ def _outils_en_echec(nouveaux_outils):
 def _execution_de_tests_prouvee(nouveaux_outils):
     """Vrai si un test a reellement tourne et a ete verifie.
 
-    Une affirmation du LLM ne suffit jamais : il faut une entree d'outil
-    ``executer_tests_python`` / ``executer_programme_python`` executee,
-    au statut succes, avec une verification non fausse.
+    Conditions cumulatives obligatoires sur une meme entree d'outil :
+
+    * ``outil == "executer_tests_python"`` (jamais
+      ``executer_programme_python``, qui n'est pas une preuve de tests) ;
+    * ``execute is True`` ;
+    * ``statut == "succes"`` ;
+    * ``verification`` est un dictionnaire dont ``verifie`` vaut ``True``.
+
+    Un simple resultat du LLM ne suffit donc jamais.
     """
     for entree in nouveaux_outils or []:
         if not isinstance(entree, dict):
             continue
-        if entree.get("outil") not in (
-            "executer_tests_python", "executer_programme_python",
-        ):
+        if entree.get("outil") != "executer_tests_python":
             continue
-        if _outil_en_echec(entree):
+        if entree.get("execute") is not True:
             continue
-        if entree.get("statut") == "succes":
-            return True
+        if entree.get("statut") != "succes":
+            continue
+        verification = entree.get("verification")
+        if not isinstance(verification, dict):
+            continue
+        if verification.get("verifie") is not True:
+            continue
+        return True
     return False
 
 

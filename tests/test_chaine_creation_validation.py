@@ -254,3 +254,91 @@ def test_verificateur_pytest_exige_un_succes_reel():
     assert verifier({}, "SUCCÈS : les tests pytest ont réussi.\nno tests ran")[
         "verifie"
     ] is False
+
+
+# ---------------------------------------------------------------------------
+# Preuve d'execution des tests : conditions cumulatives strictes.
+# ---------------------------------------------------------------------------
+
+def _preuve_tests(**surcharges):
+    """Entree d'outil complete et valide, modifiable champ par champ."""
+    entree = {
+        "outil": "executer_tests_python",
+        "execute": True,
+        "statut": "succes",
+        "verification": {"verifie": True, "details": "pytest 1 passed"},
+    }
+    entree.update(surcharges)
+    return entree
+
+
+def test_preuve_de_tests_complete_acceptee():
+    """Une execution pytest reelle et verifiee prouve la sous-tache."""
+    assert _execution_de_tests_prouvee([_preuve_tests()]) is True
+
+
+def test_preuve_de_tests_sans_execution_refusee():
+    """``execute`` absent ou faux ne prouve jamais une execution."""
+    sans_execute = _preuve_tests()
+    del sans_execute["execute"]
+    assert _execution_de_tests_prouvee([sans_execute]) is False
+    assert _execution_de_tests_prouvee([_preuve_tests(execute=False)]) is False
+
+
+def test_preuve_de_tests_sans_statut_succes_refusee():
+    """``statut`` absent ou different de succes ne prouve rien."""
+    sans_statut = _preuve_tests()
+    del sans_statut["statut"]
+    assert _execution_de_tests_prouvee([sans_statut]) is False
+    for statut in ("echec_execution", "verification_echec", "erreur", "ok"):
+        assert _execution_de_tests_prouvee(
+            [_preuve_tests(statut=statut)]
+        ) is False
+
+
+def test_preuve_de_tests_sans_verification_refusee():
+    """Une entree sans ``verification`` n'est pas une preuve."""
+    sans_verification = _preuve_tests()
+    del sans_verification["verification"]
+    assert _execution_de_tests_prouvee([sans_verification]) is False
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(verification=None)]
+    ) is False
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(verification="verifie")]
+    ) is False
+
+
+def test_preuve_de_tests_non_verifiee_refusee():
+    """``verification.verifie`` faux ou absent refuse la preuve."""
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(verification={"verifie": False})]
+    ) is False
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(verification={})]
+    ) is False
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(verification={"details": "ok"})]
+    ) is False
+
+
+def test_simple_resultat_llm_ne_prouve_pas_les_tests():
+    """Un resultat du LLM (texte, sans outil) n'est jamais une preuve."""
+    resultat_llm = {
+        "resultat": "SUCCES : les tests passent, 12 passed",
+        "statut": "succes",
+        "verification": {"verifie": True},
+    }
+    assert _execution_de_tests_prouvee([resultat_llm]) is False
+    assert _execution_de_tests_prouvee(
+        [_preuve_tests(outil="repondre")]
+    ) is False
+
+
+def test_executer_programme_python_ne_prouve_pas_les_tests():
+    """Lancer un programme n'est pas executer les tests."""
+    programme = _preuve_tests(outil="executer_programme_python")
+    assert _execution_de_tests_prouvee([programme]) is False
+    assert _execution_de_tests_prouvee(
+        [programme, _preuve_tests(outil="lire_fichier")]
+    ) is False
