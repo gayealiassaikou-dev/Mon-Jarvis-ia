@@ -1,6 +1,7 @@
 """
 Executeur manuel de missions.
 Usage : python -m core.mission_runner --max 3
+        python -m core.mission_runner --id e48780a6 --dry-run
 Mode manuel uniquement : l'utilisateur declenche.
 """
 import argparse
@@ -11,7 +12,47 @@ from core.coordination_manager import CoordinationManager
 from core.logger import Logger
 
 
-def executer(max_missions=1, dry_run=False):
+def _mission_correspond(mission, identifiant):
+    """Vrai si l'identifiant designe cette mission.
+
+    Les 8 premiers caracteres de l'identifiant suffisent, et un identifiant
+    complet est accepte meme si la mission n'en stocke que les 8 premiers.
+    """
+    mid = str(mission.get("id") or "").strip().lower()
+    cible = str(identifiant or "").strip().lower()
+    if not mid or not cible:
+        return False
+    return mid.startswith(cible) or cible.startswith(mid)
+
+
+def selectionner_mission(missions, identifiant):
+    """Retourne ``(mission, None)`` ou ``(None, message)`` pour --id.
+
+    Aucune mission n'est executee si l'identifiant est introuvable ou ambigu.
+    """
+    cible = str(identifiant or "").strip()
+    if not cible:
+        return None, "Identifiant vide : aucune mission n'a ete executee."
+
+    correspondantes = [
+        m for m in missions if _mission_correspond(m, cible)
+    ]
+    if not correspondantes:
+        return None, (
+            f"Aucune mission a reprendre ne correspond a l'identifiant "
+            f"'{cible}'. Aucune mission n'a ete executee."
+        )
+    if len(correspondantes) > 1:
+        ids = ", ".join(str(m.get("id")) for m in correspondantes)
+        return None, (
+            f"Identifiant '{cible}' ambigu : {len(correspondantes)} "
+            f"missions correspondent ({ids}). Precise au moins les 8 "
+            "premiers caracteres. Aucune mission n'a ete executee."
+        )
+    return correspondantes[0], None
+
+
+def executer(max_missions=1, dry_run=False, mission_id=None):
     logger = Logger()
     mm = MissionManager()
     coord = CoordinationManager(mm, logger)
@@ -20,6 +61,13 @@ def executer(max_missions=1, dry_run=False):
     if not missions:
         print("Aucune mission a reprendre.")
         return 0
+
+    if mission_id:
+        mission, erreur = selectionner_mission(missions, mission_id)
+        if erreur:
+            print(erreur)
+            return 0
+        missions = [mission]
 
     print(f"{len(missions)} mission(s) en attente. Max: {max_missions}")
     traitees = 0
@@ -129,7 +177,7 @@ def executer(max_missions=1, dry_run=False):
     return traitees
 
 
-def boucle_watch(intervalle=60, max_par_cycle=3):
+def boucle_watch(intervalle=60, max_par_cycle=3, mission_id=None):
     """Boucle de fond : traite les missions + verifie les triggers."""
     import time
     cycle = 0
@@ -149,7 +197,10 @@ def boucle_watch(intervalle=60, max_par_cycle=3):
 
             # 2. Executer les missions pretes
             try:
-                n = executer(max_missions=max_par_cycle, dry_run=False)
+                n = executer(
+                    max_missions=max_par_cycle, dry_run=False,
+                    mission_id=mission_id,
+                )
                 if n == 0:
                     print(f"Rien a faire. Sommeil {intervalle}s...")
             except Exception as e:
@@ -163,11 +214,18 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--max", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--id", default=None,
+        help="N'execute que la mission dont l'identifiant commence par cette valeur",
+    )
     parser.add_argument("--watch", action="store_true", help="Boucle de fond")
     parser.add_argument("--intervalle", type=int, default=60, help="Secondes entre cycles")
     args = parser.parse_args()
 
     if args.watch:
-        boucle_watch(intervalle=args.intervalle, max_par_cycle=args.max)
+        boucle_watch(
+            intervalle=args.intervalle, max_par_cycle=args.max,
+            mission_id=args.id,
+        )
     else:
-        executer(max_missions=args.max, dry_run=args.dry_run)
+        executer(max_missions=args.max, dry_run=args.dry_run, mission_id=args.id)
