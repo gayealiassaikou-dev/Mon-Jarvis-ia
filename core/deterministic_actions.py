@@ -82,6 +82,7 @@ def _refus_destructif(nom_outil, objectif, autorisation_destructive):
 # Aucun outil hors de cette liste ne peut etre appele ici.
 OUTILS_DETERMINISTES = (
     "ecrire_fichier",
+    "executer_tests_python",
     "lire_fichier",
     "supprimer_fichier",
     "creer_dossier",
@@ -167,6 +168,23 @@ def _sous_espace_travail(chemin):
 def _erreur_outil(resultat):
     """Vrai si l'outil fichiers a retourne un message d'erreur texte."""
     return isinstance(resultat, str) and resultat.lstrip().startswith("Erreur")
+
+
+def _execution_tests_echouee(resultat):
+    """Vrai si pytest n'a pas prouve un succes reel."""
+    if not isinstance(resultat, str):
+        return True
+    texte = resultat.lstrip()
+    return texte.startswith(("Erreur", "ÉCHEC", "ECHEC"))
+
+
+_TEST_PY_RE = re.compile(
+    r"(?:execute|exécute|executer|exécuter|executez|exécutez|lance|lancer|"
+    r"lancez|run)\s+(?:les\s+|le\s+)?tests?\s+"
+    r"(?:du\s+fichier|de|du|dans|sur|pour)?\s*"
+    r"([^\s,;:]+\.py)",
+    re.IGNORECASE,
+)
 
 
 def _ecrire_et_relire(chemin, contenu, ecrire, lire):
@@ -258,6 +276,36 @@ def tenter(objectif, agent=None, outils_autorises=None,
                     f"Fichier {chemin} ecrit et relu "
                     f"({len(contenu)} chars) via execution deterministe."
                 ),
+            }
+        except Exception as e:
+            return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
+
+    # 1bis. Executer les tests d'un fichier precis (pytest reel)
+    m = _TEST_PY_RE.search(obj)
+    if m:
+        chemin_tests = m.group(1).strip("'\",.;")
+        refus = _refus_autorisation(
+            "executer_tests_python", agent, outils_autorises
+        )
+        if refus:
+            return refus
+        try:
+            from core.tools import executer_tests_python
+            resultat = executer_tests_python(chemin_tests)
+            if _execution_tests_echouee(resultat):
+                return {
+                    "ok": False,
+                    "outil": "executer_tests_python",
+                    "chemin": chemin_tests,
+                    "erreur": str(resultat)[:1000],
+                    "message": str(resultat)[:1000],
+                }
+            return {
+                "ok": True,
+                "outil": "executer_tests_python",
+                "chemin": chemin_tests,
+                "resultat": str(resultat)[:2000],
+                "message": f"Tests de {chemin_tests} executes : {str(resultat)[:500]}",
             }
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}

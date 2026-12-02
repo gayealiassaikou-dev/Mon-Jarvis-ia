@@ -146,6 +146,54 @@ def _rediriger_ecriture_fichier(agent, objectif):
     return AGENT_ECRITURE_FICHIERS
 
 
+# Une sous-tache qui demande a la fois d'ecrire et d'executer des tests
+# exige deux agents : le developpeur ecrit, le testeur execute.
+_ECRITURE_TEST_RE = re.compile(
+    r"\b(?:ecris|ecrire|ecrit|ecrivez|cree|creer|creez|ajoute|ajouter|"
+    r"ajoutez|genere|generer|implemente|implementer|modifie|modifier)\b"
+    r"\s+(?:un\s+|une\s+|le\s+|la\s+|les\s+|des\s+|ce\s+|cette\s+)?"
+    r"(?:fichier|tests?)\b"
+    r"|\becrire\s+et\s+executer\s+(?:des\s+|les\s+)?tests?\b"
+)
+_EXECUTION_TEST_RE = re.compile(
+    r"\b(?:execute|executer|executez|lance|lancer|lancez|run|"
+    r"verifie|verifier|verifiez|valide|valider)\b"
+    r"\s+(?:les\s+|le\s+|des\s+|ces\s+)?tests?\b"
+)
+_CHEMIN_TEST_RE = re.compile(r"([^\s,;:'\"]+\.py)")
+
+
+def _separe_ecriture_execution_tests(agent, objectif):
+    """Separe « ecrire et executer des tests » en deux sous-taches.
+
+    Le testeur n'a pas ``ecrire_fichier`` et le developpeur n'a pas
+    ``executer_tests_python`` : une seule sous-tache ne peut pas faire les
+    deux sans echouer ou sans demander a l'utilisateur d'agir a sa place.
+    """
+    texte = _sans_accents(objectif)
+    if not (
+        _ECRITURE_TEST_RE.search(texte)
+        and _EXECUTION_TEST_RE.search(texte)
+    ):
+        return [(agent, objectif)]
+
+    chemin = _CHEMIN_TEST_RE.search(objectif)
+    if chemin:
+        execution = "Executer les tests " + chemin.group(1).strip(
+            "'\".,;:"
+        )
+    else:
+        execution = (
+            "Executer les tests ecrits dans la sous-tache precedente "
+            "et rapporter la sortie reelle de pytest"
+        )
+
+    return [
+        (AGENT_ECRITURE_FICHIERS, objectif),
+        ("08_testeur_ia", execution[:300]),
+    ]
+
+
 def _est_verification_generique(agent, objectif):
     return (
         agent == "08_testeur_ia"
@@ -167,52 +215,73 @@ def _normaliser_plan(plan, objectif_mission=""):
         return []
 
     bruts = []
-    for sous_tache in plan:
+    orig_to_positions = {}
+    for index, sous_tache in enumerate(plan):
         if not isinstance(sous_tache, dict):
             continue
         objectif = str(sous_tache.get("objectif", "")).strip()
         if not objectif:
             continue
         agent = _agent_valide(sous_tache.get("agent"), objectif)
-        agent = _rediriger_ecriture_fichier(agent, objectif)
-        if _est_verification_generique(agent, objectif):
-            continue
         dependances = sous_tache.get("dependances", []) or []
         if not isinstance(dependances, list):
             dependances = []
-        bruts.append({
-            "agent": agent,
-            "objectif": objectif[:300],
-            "deps_brutes": dependances,
-        })
+
+        deps_positions = []
+        for dependance in dependances:
+            if not isinstance(dependance, int):
+                continue
+            for position in orig_to_positions.get(dependance, []):
+                if position not in deps_positions:
+                    deps_positions.append(position)
+
+        positions = []
+        for agent_cible, objectif_cible in (
+            _separe_ecriture_execution_tests(agent, objectif)
+        ):
+            agent_cible = _rediriger_ecriture_fichier(
+                agent_cible, objectif_cible
+            )
+            if _est_verification_generique(agent_cible, objectif_cible):
+                continue
+            positions.append(len(bruts))
+            bruts.append({
+                "agent": agent_cible,
+                "objectif": objectif_cible[:300],
+                "deps_positions": list(deps_positions),
+            })
+
+        orig_to_positions[index] = positions
+
+        # La sous-tache d'execution depend de celle qui ecrit le test.
+        if len(positions) == 2:
+            bruts[positions[1]]["deps_positions"].append(positions[0])
 
     if not bruts:
         return []
 
-    index_map = {}
     position_vue = {}
+    pos_vers_valide = {}
     valides = []
-    for index, item in enumerate(bruts):
+    for position, item in enumerate(bruts):
         cle = (item["agent"], item["objectif"].casefold())
         if cle in position_vue:
-            index_map[index] = position_vue[cle]
+            pos_vers_valide[position] = position_vue[cle]
             continue
         position_vue[cle] = len(valides)
-        index_map[index] = len(valides)
+        pos_vers_valide[position] = len(valides)
         valides.append({
             "agent": item["agent"],
             "objectif": item["objectif"],
             "dependances": [],
-            "origine": index,
+            "position": position,
         })
 
     for item in valides:
         dependances = []
-        for dependance in bruts[item["origine"]]["deps_brutes"]:
-            if not isinstance(dependance, int):
-                continue
-            cible = index_map.get(dependance)
-            if cible is None or cible >= index_map[item["origine"]]:
+        for dep_position in bruts[item["position"]]["deps_positions"]:
+            cible = pos_vers_valide.get(dep_position)
+            if cible is None or cible >= pos_vers_valide[item["position"]]:
                 continue
             if cible not in dependances:
                 dependances.append(cible)
@@ -220,7 +289,7 @@ def _normaliser_plan(plan, objectif_mission=""):
 
     valides = valides[:MAX_SOUS_TACHES]
     for item in valides:
-        item.pop("origine", None)
+        item.pop("position", None)
 
     return valides[:MAX_SOUS_TACHES]
 

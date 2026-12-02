@@ -16,6 +16,7 @@ OUTILS_HORS_LLM = (
     "lister_fichiers",
     "creer_dossier",
     "executer_programme_python",
+    "executer_tests_python",
     "chercher_opportunites",
 )
 
@@ -37,6 +38,56 @@ def _succes_hors_llm(entree):
         and entree.get("statut") == "succes"
         and verification.get("verifie") is True
     )
+
+
+def _outil_en_echec(entree):
+    """Vrai si un outil appele n'a pas prouve son resultat.
+
+    Un outil execute mais dont la verification est explicitement fausse
+    ou dont le statut est un echec ne peut jamais valider une sous-tache.
+    """
+    if not isinstance(entree, dict):
+        return True
+    if entree.get("execute") is False:
+        return True
+    if entree.get("statut") in (
+        "echec_execution",
+        "arguments_invalides",
+        "execution_non_autorisee",
+    ):
+        return True
+    # ``verification_echec`` couvre aussi les outils sans verificateur
+    # dedie (verifie=None) : seul un False explicite est un echec.
+    verification = entree.get("verification")
+    if isinstance(verification, dict) and verification.get("verifie") is False:
+        return True
+    return False
+
+
+def _outils_en_echec(nouveaux_outils):
+    """Vrai si au moins un outil appele est en echec reel."""
+    return any(_outil_en_echec(entree) for entree in (nouveaux_outils or []))
+
+
+def _execution_de_tests_prouvee(nouveaux_outils):
+    """Vrai si un test a reellement tourne et a ete verifie.
+
+    Une affirmation du LLM ne suffit jamais : il faut une entree d'outil
+    ``executer_tests_python`` / ``executer_programme_python`` executee,
+    au statut succes, avec une verification non fausse.
+    """
+    for entree in nouveaux_outils or []:
+        if not isinstance(entree, dict):
+            continue
+        if entree.get("outil") not in (
+            "executer_tests_python", "executer_programme_python",
+        ):
+            continue
+        if _outil_en_echec(entree):
+            continue
+        if entree.get("statut") == "succes":
+            return True
+    return False
 
 
 def _outils_autorises_hors_llm(agent):
@@ -107,6 +158,10 @@ def _verifier_resultat_hors_llm(nom, arguments, resultat):
     elif nom == "executer_programme_python":
         premiere = texte.splitlines()[0] if texte.splitlines() else ""
         if not (premiere.startswith("SUCCES") and "code 0" in premiere):
+            return {"verifie": False, "details": premiere[:300]}
+    elif nom == "executer_tests_python":
+        premiere = texte.splitlines()[0] if texte.splitlines() else ""
+        if not premiere.startswith("SUCCÈS"):
             return {"verifie": False, "details": premiere[:300]}
 
     return {"verifie": True, "details": f"{nom} execute et verifie."}
@@ -493,6 +548,10 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
             def _norm(t):
                 return "".join(c for c in _uni.normalize("NFKD", str(t).lower()) if not _uni.combining(c))
             objectif_norm = _norm(st["objectif"])
+            # Le testeur doit prouver l'execution, pas seulement repondre.
+            exige_tests = (
+                st["agent"] == "08_testeur_ia" and "test" in objectif_norm
+            )
             # Actions concretes qui exigent OBLIGATOIREMENT un outil
             MOTS_ACTION_CONCRETE = [
                 # Fichiers
@@ -534,6 +593,8 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                 or any(sig in rep_str for sig in SIGNES_ECHEC)
                 or theorique_sans_action
                 or (demande_action and not nouveaux_outils)
+                or _outils_en_echec(nouveaux_outils)
+                or (exige_tests and not _execution_de_tests_prouvee(nouveaux_outils))
             )
             # Sauvegarde reponse originale (peut contenir du code a extraire)
             reponse_originale = reponse
@@ -579,6 +640,11 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                         or len(reponse.strip()) < 5
                         or any(sig in rep_str for sig in SIGNES_ECHEC)
                         or (demande_action and not nouveaux_outils)
+                        or _outils_en_echec(nouveaux_outils)
+                        or (
+                            exige_tests
+                            and not _execution_de_tests_prouvee(nouveaux_outils)
+                        )
                     )
                     print(f"[Retry force] outils appeles: {len(nouveaux_outils)}, echec={est_echec}")
                 except Exception as e2:
@@ -678,6 +744,11 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                                 or len(_rep3.strip()) < 5
                                 or any(sig in _rep3_str for sig in SIGNES_ECHEC)
                                 or (demande_action and not _new3)
+                                or _outils_en_echec(_new3)
+                                or (
+                                    exige_tests
+                                    and not _execution_de_tests_prouvee(_new3)
+                                )
                             )
                             if not _encore_echec:
                                 mm.mettre_a_jour_sous_tache(

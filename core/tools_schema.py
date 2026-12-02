@@ -413,8 +413,17 @@ OUTILS = [
         "type": "function",
         "function": {
             "name": "executer_tests_python",
-            "description": "Lance la suite complete des tests Python du depot et retourne les resultats reels.",
-            "parameters": {"type": "object", "properties": {}, "required": []}
+            "description": "Lance pytest et retourne les resultats reels. Sans chemin : suite complete du depot. Avec chemin : uniquement ce fichier de tests, sous tests/ ou espace_travail/. Un fichier sans test collecte est un echec.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "chemin": {
+                        "type": "string",
+                        "description": "Fichier de tests .py sous tests/ ou espace_travail/ (optionnel)"
+                    }
+                },
+                "required": []
+            }
         }
     },
     {

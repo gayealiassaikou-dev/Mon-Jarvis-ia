@@ -72,6 +72,7 @@ class VerifiersMixin(VerifiersGithubMixin):
             "github_ecrire_fichier": self._verifier_github_ecrire_fichier,
             "github_creer_repo": self._verifier_github_creer_repo,
             "executer_programme_python": self._verifier_execution_python,
+            "executer_tests_python": self._verifier_executer_tests,
             "creer_dossier": self._verifier_creer_dossier,
             "chercher_opportunites": self._verifier_opportunites,
             "creer_site_web": self._verifier_site_web,
@@ -189,6 +190,27 @@ class VerifiersMixin(VerifiersGithubMixin):
         return {
             "verifie": False,
             "details": "Le resultat de l'execution Python est inattendu."
+        }
+
+    def _verifier_executer_tests(self, arguments, resultat):
+        """Un succes pytest doit etre prouve par sa sortie reelle."""
+        if not isinstance(resultat, str):
+            return {
+                "verifie": False,
+                "details": "Le resultat de pytest n'est pas du texte."
+            }
+
+        texte = resultat.lstrip()
+        if texte.startswith("SUCCÈS") and "no tests ran" not in texte.lower():
+            return {
+                "verifie": True,
+                "details": "pytest a execute des tests et retourne le code 0."
+            }
+
+        premiere = texte.splitlines()[0] if texte.splitlines() else ""
+        return {
+            "verifie": False,
+            "details": f"pytest n'a pas prouve un succes : {premiere[:300]}"
         }
 
     # ------------------------------------------------------------------

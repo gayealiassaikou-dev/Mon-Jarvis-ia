@@ -1,0 +1,256 @@
+"""Tests de la chaine creation -> execution -> validation.
+
+Couvrent la cause racine de la mission 62642422 : une description de tache
+ecrite comme contenu de fichier, un fichier Python non valide accepte, des
+tests non executes et une reussite declaree sans preuve.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from core.agent_permissions import obtenir_outils_autorises
+from core.deterministic_actions import tenter
+from core.mission_planner import _normaliser_plan
+from core.subtask_executor import (
+    _execution_de_tests_prouvee,
+    _outils_en_echec,
+    _succes_hors_llm,
+)
+from core.tools_fichiers import ecrire_fichier, lire_fichier
+from core.tools_python import executer_tests_python
+
+
+CHEMIN_PROJET = "espace_travail/mini_projet"
+CODE_VALIDE = (
+    "def moyenne(a, b, c):\n"
+    "    return (a + b + c) / 3\n"
+)
+
+
+def _ecrire_test(nom, contenu):
+    os.makedirs(CHEMIN_PROJET, exist_ok=True)
+    chemin = f"{CHEMIN_PROJET}/{nom}"
+    with open(chemin, "w", encoding="utf-8") as fichier:
+        fichier.write(contenu)
+    return chemin
+
+
+def test_creation_correcte_d_un_fichier_python():
+    """Un vrai programme Python est ecrit, relu et valide."""
+    chemin = f"{CHEMIN_PROJET}/moyenne.py"
+    os.makedirs(CHEMIN_PROJET, exist_ok=True)
+
+    resultat = ecrire_fichier(chemin, CODE_VALIDE)
+
+    assert resultat.startswith("Fichier"), resultat
+    assert os.path.isfile(chemin)
+    assert lire_fichier(chemin) == CODE_VALIDE
+
+
+def test_rejet_d_une_description_utilisee_comme_code():
+    """Une description de tache n'est jamais ecrite dans un fichier .py."""
+    chemin = f"{CHEMIN_PROJET}/description.py"
+    os.makedirs(CHEMIN_PROJET, exist_ok=True)
+    description = "une fonction qui calcule la moyenne de trois notes"
+
+    resultat = ecrire_fichier(chemin, description)
+
+    assert resultat.startswith("Erreur"), resultat
+    assert "Python invalide" in resultat, resultat
+    assert not os.path.exists(chemin)
+
+
+def test_validation_syntaxique_via_le_chemin_deterministe():
+    """Le chemin deterministe refuse aussi une description comme contenu."""
+    chemin = f"{CHEMIN_PROJET}/moyenne.py"
+    objectif = (
+        f"Ecris le fichier {chemin} contenant une fonction qui calcule "
+        "la moyenne de trois notes"
+    )
+
+    resultat = tenter(
+        objectif,
+        agent="01_developpeur",
+        outils_autorises=["ecrire_fichier"],
+    )
+
+    assert resultat and resultat["ok"] is False, resultat
+    assert "Python invalide" in resultat["erreur"], resultat
+    assert not os.path.exists(chemin)
+
+
+def test_creation_valide_via_le_chemin_deterministe():
+    """Un code Python valide sur une ligne est ecrit et relu."""
+    chemin = f"{CHEMIN_PROJET}/moyenne.py"
+
+    resultat = tenter(
+        f"Ecris le fichier {chemin} contenant print('moyenne')",
+        agent="01_developpeur",
+        outils_autorises=["ecrire_fichier"],
+    )
+
+    assert resultat and resultat["ok"] is True, resultat
+    assert lire_fichier(chemin) == "print('moyenne')"
+
+
+def test_execution_reelle_des_tests_d_un_fichier():
+    """pytest execute le fichier cible et son succes est reel."""
+    chemin = _ecrire_test(
+        "test_moyenne.py",
+        "from moyenne import moyenne\n\n\n"
+        "def test_moyenne():\n"
+        "    assert moyenne(3, 6, 9) == 6\n",
+    )
+    with open(f"{CHEMIN_PROJET}/moyenne.py", "w", encoding="utf-8") as fichier:
+        fichier.write(CODE_VALIDE)
+
+    resultat = executer_tests_python(chemin)
+
+    assert resultat.startswith("SUCCÈS"), resultat
+    assert "1 passed" in resultat, resultat
+
+
+def test_detection_des_erreurs_d_execution():
+    """Un test qui echoue est signale comme echec, pas comme succes."""
+    chemin = _ecrire_test(
+        "test_echec.py",
+        "def test_echec():\n    assert 1 == 2\n",
+    )
+
+    resultat = executer_tests_python(chemin)
+
+    assert resultat.startswith("ÉCHEC"), resultat
+    assert "failed" in resultat, resultat
+
+
+def test_fichier_sans_test_collecte_est_un_echec():
+    """Un fichier sans test execute n'est jamais un succes."""
+    chemin = _ecrire_test("test_vide.py", "x = 1\n")
+
+    resultat = executer_tests_python(chemin)
+
+    assert resultat.startswith("ÉCHEC"), resultat
+    assert "aucun test" in resultat.lower(), resultat
+
+
+def test_execution_de_tests_refusee_hors_des_dossiers_autorises():
+    """Aucun fichier arbitraire ne peut etre execute comme test."""
+    resultat = executer_tests_python("script_hors_tests.py")
+
+    assert resultat.startswith("Erreur"), resultat
+
+
+def test_execution_deterministe_des_tests_du_testeur():
+    """Le testeur execute les tests deja ecrits, avec preuve pytest."""
+    _ecrire_test(
+        "test_moyenne.py",
+        "def test_ok():\n    assert 2 + 2 == 4\n",
+    )
+
+    resultat = tenter(
+        f"Execute les tests de {CHEMIN_PROJET}/test_moyenne.py",
+        agent="08_testeur_ia",
+        outils_autorises=obtenir_outils_autorises("08_testeur_ia"),
+    )
+
+    assert resultat and resultat["ok"] is True, resultat
+    assert "passed" in resultat["resultat"], resultat
+
+
+def test_planificateur_separe_ecriture_et_execution_des_tests():
+    """« ecrire et executer des tests » devient deux sous-taches."""
+    plan = [{
+        "agent": "08_testeur_ia",
+        "objectif": (
+            "Écrire et exécuter des tests unitaires pour "
+            "espace_travail/mini_projet/test_moyenne.py"
+        ),
+        "dependances": [],
+    }]
+
+    valides = _normaliser_plan(plan, "ecrire et executer des tests")
+
+    assert len(valides) == 2, valides
+    assert valides[0]["agent"] == "01_developpeur"
+    assert valides[0]["dependances"] == []
+    assert valides[1]["agent"] == "08_testeur_ia"
+    assert valides[1]["dependances"] == [0]
+    assert "test_moyenne.py" in valides[1]["objectif"]
+
+
+def test_permissions_preservees_pour_la_chaine_de_tests():
+    """Ni le testeur ni le developpeur ne recoivent de permission en plus."""
+    testeur = obtenir_outils_autorises("08_testeur_ia")
+    developpeur = obtenir_outils_autorises("01_developpeur")
+
+    assert "executer_tests_python" in testeur
+    assert "ecrire_fichier" not in testeur
+    assert "ecrire_fichier" in developpeur
+    assert "executer_tests_python" not in developpeur
+
+
+def test_aucune_reussite_sans_verification():
+    """Un outil execute mais non verifie ne valide jamais la mission."""
+    echec = {
+        "outil": "executer_tests_python",
+        "execute": True,
+        "statut": "verification_echec",
+        "verification": {"verifie": False, "details": "test echoue"},
+    }
+    succes = {
+        "outil": "ecrire_fichier",
+        "execute": True,
+        "statut": "succes",
+        "verification": {"verifie": True, "details": "fichier relu"},
+    }
+
+    assert _outils_en_echec([echec]) is True
+    assert _outils_en_echec([succes]) is False
+    assert _succes_hors_llm(echec) is False
+    assert _succes_hors_llm(succes) is True
+
+
+def test_une_affirmation_sans_execution_de_test_ne_suffit_pas():
+    """Seule une execution de tests verifiee prouve la sous-tache."""
+    lecture = {
+        "outil": "lire_fichier",
+        "execute": True,
+        "statut": "succes",
+        "verification": {"verifie": True},
+    }
+    test_ok = {
+        "outil": "executer_tests_python",
+        "execute": True,
+        "statut": "succes",
+        "verification": {"verifie": True},
+    }
+    test_echoue = {
+        "outil": "executer_tests_python",
+        "execute": True,
+        "statut": "verification_echec",
+        "verification": {"verifie": False},
+    }
+
+    assert _execution_de_tests_prouvee([]) is False
+    assert _execution_de_tests_prouvee([lecture]) is False
+    assert _execution_de_tests_prouvee([test_echoue]) is False
+    assert _execution_de_tests_prouvee([test_ok]) is True
+
+
+def test_verificateur_pytest_exige_un_succes_reel():
+    """Le verificateur d'outil ne confond pas texte et sortie pytest."""
+    from core.ai_engine import AIEngine
+
+    moteur = object.__new__(AIEngine)
+    verifier = moteur._verifier_executer_tests
+
+    assert verifier({}, "SUCCÈS : les tests pytest ont réussi.\n1 passed")[
+        "verifie"
+    ] is True
+    assert verifier({}, "ÉCHEC : pytest a retourné le code 1.\n1 failed")[
+        "verifie"
+    ] is False
+    assert verifier({}, "SUCCÈS : les tests pytest ont réussi.\nno tests ran")[
+        "verifie"
+    ] is False
