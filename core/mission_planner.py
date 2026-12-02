@@ -118,6 +118,34 @@ def _sans_accents(texte):
     )
 
 
+# Agents qui ecrivent des fichiers : une sous-tache d'ecriture leur revient.
+AGENT_ECRITURE_FICHIERS = "01_developpeur"
+
+# Verbe d'ecriture suivi d'un objet a produire (fichier, test, module...).
+_ECRITURE_FICHIER_RE = re.compile(
+    r"\b(?:ecris|ecrit|ecrire|ecrivez|cree|creer|creez|ajoute|ajouter|ajoutez|"
+    r"modifie|modifier|modifiez|genere|generer|generez|implemente|implementer)\b"
+    r"[\s\S]{0,80}?"
+    r"\b(?:fichier|fichiers|test|tests)\b"
+)
+
+
+def _rediriger_ecriture_fichier(agent, objectif):
+    """Envoie une ecriture de fichier au developpeur, jamais au testeur.
+
+    ``08_testeur_ia`` n'a pas ``ecrire_fichier`` : lui confier une ecriture
+    ne peut produire qu'un echec ou un faux succes. Les permissions ne sont
+    pas elargies, la sous-tache est seulement reattribuee.
+    """
+    if agent not in PERMISSIONS_AGENTS:
+        return agent
+    if "ecrire_fichier" in PERMISSIONS_AGENTS[agent]:
+        return agent
+    if not _ECRITURE_FICHIER_RE.search(_sans_accents(objectif)):
+        return agent
+    return AGENT_ECRITURE_FICHIERS
+
+
 def _est_verification_generique(agent, objectif):
     return (
         agent == "08_testeur_ia"
@@ -146,6 +174,7 @@ def _normaliser_plan(plan, objectif_mission=""):
         if not objectif:
             continue
         agent = _agent_valide(sous_tache.get("agent"), objectif)
+        agent = _rediriger_ecriture_fichier(agent, objectif)
         if _est_verification_generique(agent, objectif):
             continue
         dependances = sous_tache.get("dependances", []) or []
@@ -208,9 +237,12 @@ def _plan_local(mission, analyse):
 
     valides = []
     for index, objectif in enumerate(objectifs[:4]):
+        objectif_tronque = objectif[:300]
         valides.append({
-            "agent": _agent_valide(None, objectif),
-            "objectif": objectif[:300],
+            "agent": _rediriger_ecriture_fichier(
+                _agent_valide(None, objectif_tronque), objectif_tronque
+            ),
+            "objectif": objectif_tronque,
             "dependances": [index - 1] if index > 0 else [],
         })
 

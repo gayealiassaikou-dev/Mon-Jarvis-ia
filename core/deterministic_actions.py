@@ -156,6 +156,43 @@ def _extraire_chemin(objectif, verbe):
     return None
 
 
+def _sous_espace_travail(chemin):
+    """Vrai si le chemin relatif designe un fichier sous espace_travail/."""
+    chemin_normalise = str(chemin or "").replace("\\", "/")
+    while chemin_normalise.startswith("./"):
+        chemin_normalise = chemin_normalise[2:]
+    return chemin_normalise.startswith("espace_travail/")
+
+
+def _erreur_outil(resultat):
+    """Vrai si l'outil fichiers a retourne un message d'erreur texte."""
+    return isinstance(resultat, str) and resultat.lstrip().startswith("Erreur")
+
+
+def _ecrire_et_relire(chemin, contenu, ecrire, lire):
+    """Ecrit puis relit le fichier : retourne (ok, detail ou erreur reelle).
+
+    Un succes n'est jamais deduit de l'appel seul : l'outil doit avoir
+    reussi ET la relecture doit rendre exactement le contenu ecrit.
+    """
+    try:
+        resultat = ecrire(chemin, contenu)
+    except Exception as e:
+        return False, f"ecriture impossible : {type(e).__name__}: {e}"
+    if _erreur_outil(resultat):
+        return False, resultat.strip()
+
+    try:
+        relu = lire(chemin)
+    except Exception as e:
+        return False, f"relecture impossible : {type(e).__name__}: {e}"
+    if _erreur_outil(relu):
+        return False, relu.strip()
+    if relu != contenu:
+        return False, f"relecture differente du contenu ecrit pour {chemin}"
+    return True, str(resultat)[:300]
+
+
 def tenter(objectif, agent=None, outils_autorises=None,
            autorisation_destructive=False):
     """Essaie d'executer l'objectif sans LLM. Retourne dict ou None.
@@ -186,15 +223,41 @@ def tenter(objectif, agent=None, outils_autorises=None,
         if refus:
             return refus
         try:
-            from core.tools import ecrire_fichier
-            resultat = ecrire_fichier(chemin, contenu)
+            from core.tools import (
+                ecrire_fichier,
+                lire_fichier,
+                creer_parent_manquant_pour_ecriture,
+            )
+            # Un seul dossier parent manquant peut etre cree, uniquement sous
+            # espace_travail/. Les protections C3 (hors projet, secrets,
+            # dossiers sensibles) restent appliquees par cet outil.
+            if _sous_espace_travail(chemin):
+                try:
+                    creer_parent_manquant_pour_ecriture(chemin)
+                except Exception:
+                    pass  # l'erreur reelle sera retournee par l'ecriture
+            ok_ecriture, detail_ecriture = _ecrire_et_relire(
+                chemin, contenu, ecrire_fichier, lire_fichier
+            )
+            if not ok_ecriture:
+                return {
+                    "ok": False,
+                    "outil": "ecrire_fichier",
+                    "chemin": chemin,
+                    "contenu": contenu,
+                    "erreur": detail_ecriture,
+                    "message": detail_ecriture,
+                }
             return {
                 "ok": True,
                 "outil": "ecrire_fichier",
                 "chemin": chemin,
                 "contenu": contenu,
-                "resultat": str(resultat)[:300],
-                "message": f"Fichier {chemin} ecrit ({len(contenu)} chars) via execution deterministe.",
+                "resultat": detail_ecriture,
+                "message": (
+                    f"Fichier {chemin} ecrit et relu "
+                    f"({len(contenu)} chars) via execution deterministe."
+                ),
             }
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
