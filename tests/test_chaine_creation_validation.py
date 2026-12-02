@@ -62,7 +62,7 @@ def test_rejet_d_une_description_utilisee_comme_code():
 
 
 def test_validation_syntaxique_via_le_chemin_deterministe():
-    """Le chemin deterministe refuse aussi une description comme contenu."""
+    """Le chemin deterministe n'ecrit pas une description comme contenu."""
     chemin = f"{CHEMIN_PROJET}/moyenne.py"
     objectif = (
         f"Ecris le fichier {chemin} contenant une fonction qui calcule "
@@ -75,9 +75,9 @@ def test_validation_syntaxique_via_le_chemin_deterministe():
         outils_autorises=["ecrire_fichier"],
     )
 
-    assert resultat and resultat["ok"] is False, resultat
-    assert "Python invalide" in resultat["erreur"], resultat
-    assert not os.path.exists(chemin)
+    # La demande de code revient au LLM, seul capable d'ecrire le vrai code.
+    assert resultat is None, resultat
+    assert not os.path.exists(chemin), "une description a ete ecrite"
 
 
 def test_creation_valide_via_le_chemin_deterministe():
@@ -342,3 +342,177 @@ def test_executer_programme_python_ne_prouve_pas_les_tests():
     assert _execution_de_tests_prouvee(
         [programme, _preuve_tests(outil="lire_fichier")]
     ) is False
+
+
+# ---------------------------------------------------------------------------
+# Une description de tache n'est jamais ecrite comme contenu de fichier.
+# ---------------------------------------------------------------------------
+
+def test_description_de_tache_jamais_ecrite_comme_contenu():
+    """Une description de tache n'est pas le contenu du fichier demande."""
+    chemin = f"{CHEMIN_PROJET}/rapport.txt"
+    objectif = (
+        f"Ecris le fichier {chemin} contenant une fonction qui calcule "
+        "la moyenne de trois notes"
+    )
+
+    resultat = tenter(
+        objectif,
+        agent="01_developpeur",
+        outils_autorises=["ecrire_fichier"],
+    )
+
+    assert resultat is None, resultat
+    assert not os.path.exists(chemin), "une description a ete ecrite"
+
+
+def test_description_de_rapport_jamais_ecrite_comme_contenu():
+    """« contenant les resultats de la mission » n'est pas un contenu."""
+    chemin = f"{CHEMIN_PROJET}/rapport.txt"
+    objectif = (
+        f"Ecris le fichier {chemin} contenant les resultats de la mission"
+    )
+
+    resultat = tenter(
+        objectif,
+        agent="01_developpeur",
+        outils_autorises=["ecrire_fichier"],
+    )
+
+    assert resultat is None, resultat
+    assert not os.path.exists(chemin), "une description a ete ecrite"
+
+
+def test_contenu_litteral_court_toujours_ecrit():
+    """Un contenu litteral court reste ecrit par le chemin deterministe."""
+    chemin = f"{CHEMIN_PROJET}/temoins.txt"
+    objectif = f"Ecris le fichier {chemin} contenant TEMOIN_OK"
+
+    resultat = tenter(
+        objectif,
+        agent="01_developpeur",
+        outils_autorises=["ecrire_fichier"],
+    )
+
+    assert resultat and resultat["ok"] is True, resultat
+    assert lire_fichier(chemin) == "TEMOIN_OK"
+
+
+# ---------------------------------------------------------------------------
+# Transmission des resultats verifies entre sous-taches.
+# ---------------------------------------------------------------------------
+
+def test_resultats_verifies_transmis_au_developpeur():
+    """Le rapport recoit la sortie reelle de pytest, pas une affirmation."""
+    from core.subtask_executor import _contexte_resultats_precedents
+
+    precedente = {
+        "id": "tests",
+        "agent": "08_testeur_ia",
+        "statut": "terminee",
+        "resultat": "SUCCÈS : 1 passed in 0.12s",
+    }
+    sous_tache = {
+        "id": "rapport",
+        "agent": "01_developpeur",
+        "dependances": ["tests"],
+    }
+
+    contexte = _contexte_resultats_precedents(sous_tache, [precedente])
+
+    assert "RESULTATS VERIFIES" in contexte
+    assert "1 passed in 0.12s" in contexte
+
+
+def test_resultat_non_termine_jamais_transmis():
+    """Une sous-tache non terminee ou vide n'est jamais transmise."""
+    from core.subtask_executor import _contexte_resultats_precedents
+
+    sous_tache = {
+        "id": "rapport",
+        "agent": "01_developpeur",
+        "dependances": ["tests", "vide"],
+    }
+    non_terminee = {
+        "id": "tests",
+        "agent": "08_testeur_ia",
+        "statut": "en_cours",
+        "resultat": "SUCCÈS : 1 passed",
+    }
+    terminee_vide = {
+        "id": "vide",
+        "agent": "08_testeur_ia",
+        "statut": "terminee",
+        "resultat": "",
+    }
+
+    contexte = _contexte_resultats_precedents(
+        sous_tache, [non_terminee, terminee_vide]
+    )
+
+    assert contexte == "", contexte
+
+
+def test_sans_dependance_aucun_contexte():
+    """Sans dependance, aucun resultat precedent n'est transmis."""
+    from core.subtask_executor import _contexte_resultats_precedents
+
+    sous_tache = {
+        "id": "code",
+        "agent": "01_developpeur",
+        "dependances": [],
+    }
+
+    assert _contexte_resultats_precedents(sous_tache, []) == ""
+
+
+# ---------------------------------------------------------------------------
+# Planification : code, tests, execution, rapport.
+# ---------------------------------------------------------------------------
+
+def test_plan_separe_code_tests_execution_et_rapport():
+    """Le rapport est une etape distincte, apres l'execution des tests."""
+    plan_brut = [{
+        "agent": "01_developpeur",
+        "objectif": (
+            "Crée le programme espace_travail/mini_projet/moyenne.py, "
+            "ajoute un test_moyenne.py, l'exécute et génère un rapport"
+        ),
+        "dependances": [],
+    }]
+
+    plan = _normaliser_plan(plan_brut)
+
+    agents = [etape["agent"] for etape in plan]
+    assert agents == [
+        "01_developpeur", "08_testeur_ia", "01_developpeur",
+    ], plan
+
+    code, tests, rapport = plan
+    assert "moyenne.py" in code["objectif"]
+    assert "l'exécute" not in code["objectif"]
+
+    assert tests["dependances"] == [0], tests
+    assert "test_" in tests["objectif"], tests
+    assert "moyenne.py" not in tests["objectif"].replace(
+        "test_moyenne.py", ""
+    ), tests
+
+    assert rapport["dependances"] == [1], rapport
+    assert "rapport" in rapport["objectif"].lower(), rapport
+    assert "resultats reels et verifies" in rapport["objectif"], rapport
+
+
+def test_plan_simple_inchange():
+    """Un objectif sans rapport ni execution reste une seule sous-tache."""
+    plan_brut = [{
+        "agent": "01_developpeur",
+        "objectif": "Écris le fichier espace_travail/mini_projet/moyenne.py",
+        "dependances": [],
+    }]
+
+    plan = _normaliser_plan(plan_brut)
+
+    assert len(plan) == 1, plan
+    assert plan[0]["agent"] == "01_developpeur"
+    assert plan[0]["dependances"] == []

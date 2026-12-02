@@ -389,6 +389,40 @@ def _tenter_fallback_garde(jarvis, sources, agent, identifiant):
     )
 
 
+def _contexte_resultats_precedents(sous_tache, sous_taches):
+    """Transmet les resultats verifies des sous-taches precedentes.
+
+    Un rapport ne peut etre ecrit a partir des resultats reels que si ces
+    resultats sont transmis. Seules les sous-taches terminees dont le
+    resultat est non vide sont transmises, tronquees ; une affirmation
+    du LLM n'est jamais presentee comme une sortie d'outil.
+    """
+    par_id = {
+        st.get("id"): st for st in (sous_taches or [])
+        if isinstance(st, dict)
+    }
+    lignes = []
+    for dependance in sous_tache.get("dependances") or []:
+        precedent = par_id.get(dependance)
+        if not precedent or precedent.get("statut") != "terminee":
+            continue
+        resultat = str(precedent.get("resultat") or "").strip()
+        if not resultat:
+            continue
+        lignes.append(
+            f"- {precedent.get('agent')} ({dependance}) : {resultat[:1000]}"
+        )
+    if not lignes:
+        return ""
+    return (
+        "\n\nRESULTATS VERIFIES DES SOUS-TACHES PRECEDENTES "
+        "(sorties reelles d'outils, jamais des affirmations) :\n"
+        + "\n".join(lignes)
+        + "\nUtilise ces resultats reels pour ta sous-tache ; "
+        "n'invente aucune sortie et ne recopie pas une description."
+    )
+
+
 def _pretes(sous_taches, statut_map):
     pretes = []
     for st in sous_taches:
@@ -527,10 +561,13 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
 
             # 2. Sinon, pipeline LLM classique (avec conseils d'apprentissage)
             from core import learning as _learning
-            objectif_enrichi = st["objectif"]
+            objectif_enrichi = (
+                st["objectif"]
+                + _contexte_resultats_precedents(st, sous_taches)
+            )
             conseils = _learning.conseils_pour(st["objectif"])
             if conseils:
-                objectif_enrichi = st["objectif"] + conseils
+                objectif_enrichi = objectif_enrichi + conseils
                 print(f"[Apprentissage] {conseils.count(chr(10)) - 2} conseil(s) injecte(s)")
             resultats_avant = len(jarvis.ai_engine.derniers_resultats_outils)
             reponse = jarvis.traiter_commande(objectif_enrichi, retourner_reponse=True, agent_force=st["agent"])

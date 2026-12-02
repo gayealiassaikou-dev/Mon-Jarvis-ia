@@ -126,7 +126,7 @@ _ECRITURE_FICHIER_RE = re.compile(
     r"\b(?:ecris|ecrit|ecrire|ecrivez|cree|creer|creez|ajoute|ajouter|ajoutez|"
     r"modifie|modifier|modifiez|genere|generer|generez|implemente|implementer)\b"
     r"[\s\S]{0,80}?"
-    r"\b(?:fichier|fichiers|test|tests)\b"
+    r"\b(?:fichiers?|tests?(?:_[A-Za-z0-9_.]*)?)\b"
 )
 
 
@@ -152,7 +152,7 @@ _ECRITURE_TEST_RE = re.compile(
     r"\b(?:ecris|ecrire|ecrit|ecrivez|cree|creer|creez|ajoute|ajouter|"
     r"ajoutez|genere|generer|implemente|implementer|modifie|modifier)\b"
     r"\s+(?:un\s+|une\s+|le\s+|la\s+|les\s+|des\s+|ce\s+|cette\s+)?"
-    r"(?:fichier|tests?)\b"
+    r"(?:fichiers?|tests?(?:_[A-Za-z0-9_.]*)?)\b"
     r"|\becrire\s+et\s+executer\s+(?:des\s+|les\s+)?tests?\b"
 )
 _EXECUTION_TEST_RE = re.compile(
@@ -160,7 +160,49 @@ _EXECUTION_TEST_RE = re.compile(
     r"verifie|verifier|verifiez|valide|valider)\b"
     r"\s+(?:les\s+|le\s+|des\s+|ces\s+)?tests?\b"
 )
+# Verbe d'execution seul, quand l'objectif ecrit deja des tests.
+_EXECUTION_VERBE_RE = re.compile(
+    r"\b(?:ex[ée]cute|ex[ée]cuter|ex[ée]cutez|lance|lancer|lancez|run)\b",
+    re.IGNORECASE,
+)
 _CHEMIN_TEST_RE = re.compile(r"([^\s,;:'\"]+\.py)")
+
+# Generation d'un rapport : elle doit suivre les resultats reels.
+_GENERATION_RAPPORT_RE = re.compile(
+    r"\b(?:genere|generer|generez|produis|produire|redige|rediger|"
+    r"ecris|ecrire|ecrit|cree|creer|creez|fais|faire)\b"
+    r"[\s\S]{0,60}?\brapport\b"
+)
+
+
+def _rapport_apres_preuve(rapport):
+    """Rappelle qu'un rapport exige des resultats reels et verifies."""
+    if "resultat" not in _sans_accents(rapport):
+        rapport = (
+            rapport.rstrip(" .,;")
+            + " a partir des resultats reels et verifies des sous-taches "
+            "precedentes (sortie pytest incluse) ; n'invente aucun resultat"
+        )
+    return rapport[:300]
+
+
+def _separe_generation_rapport(objectif):
+    """Isole la generation d'un rapport dans une sous-tache dediee.
+
+    Un rapport melange a la creation du code serait ecrit sans preuve :
+    il doit etre produit apres l'execution reelle des tests.
+    """
+    correspondance = _GENERATION_RAPPORT_RE.search(_sans_accents(objectif))
+    if not correspondance:
+        return [objectif]
+
+    avant = objectif[:correspondance.start()]
+    avant = re.sub(r"[\s,;.\-]*(?:et|puis|ensuite)?[\s,;.\-]*$", "", avant)
+    if not avant.strip():
+        return [objectif]
+
+    rapport = objectif[correspondance.start():].strip(" ,;.")
+    return [avant, _rapport_apres_preuve(rapport)]
 
 
 def _separe_ecriture_execution_tests(agent, objectif):
@@ -171,17 +213,41 @@ def _separe_ecriture_execution_tests(agent, objectif):
     deux sans echouer ou sans demander a l'utilisateur d'agir a sa place.
     """
     texte = _sans_accents(objectif)
-    if not (
-        _ECRITURE_TEST_RE.search(texte)
-        and _EXECUTION_TEST_RE.search(texte)
-    ):
+    ecrit_tests = _ECRITURE_TEST_RE.search(texte)
+    execute_tests = _EXECUTION_TEST_RE.search(texte)
+    # « ajoute un test, l'execute » : l'execution suit l'ecriture du test.
+    execute_sans_mot_tests = bool(
+        ecrit_tests and _EXECUTION_VERBE_RE.search(texte)
+    )
+    if not (ecrit_tests and (execute_tests or execute_sans_mot_tests)):
         return [(agent, objectif)]
 
-    chemin = _CHEMIN_TEST_RE.search(objectif)
-    if chemin:
-        execution = "Executer les tests " + chemin.group(1).strip(
-            "'\".,;:"
-        )
+    # Le developpeur n'execute pas : l'execution sort de son objectif.
+    avant = objectif
+    if execute_sans_mot_tests and not execute_tests:
+        execution_originale = _EXECUTION_VERBE_RE.search(objectif)
+        if execution_originale:
+            avant = objectif[:execution_originale.start()]
+            avant = re.sub(
+                r"[\s,;.\-]*(?:et|puis|ensuite)?[\s,;.\-]*$",
+                "",
+                avant,
+            )
+        if not avant.strip():
+            avant = objectif
+
+    # Seul un fichier de test est execute : le programme lui-meme n'est pas
+    # un test. Le dernier chemin ``test_*.py`` est prefere.
+    chemins = [
+        chemin.strip("'\".,;:")
+        for chemin in _CHEMIN_TEST_RE.findall(objectif)
+    ]
+    fichiers_test = [
+        chemin for chemin in chemins
+        if chemin.replace("\\", "/").rsplit("/", 1)[-1].startswith("test_")
+    ]
+    if fichiers_test:
+        execution = "Executer les tests " + fichiers_test[-1]
     else:
         execution = (
             "Executer les tests ecrits dans la sous-tache precedente "
@@ -189,9 +255,28 @@ def _separe_ecriture_execution_tests(agent, objectif):
         )
 
     return [
-        (AGENT_ECRITURE_FICHIERS, objectif),
+        (AGENT_ECRITURE_FICHIERS, avant[:300]),
         ("08_testeur_ia", execution[:300]),
     ]
+
+
+def _decouper_objectif(agent, objectif):
+    """Sequence d'etapes (agent, objectif) pour un objectif composite.
+
+    1. la generation d'un rapport devient une etape a part, apres les
+       resultats reels ;
+    2. l'ecriture et l'execution des tests sont separees entre le
+       developpeur et le testeur.
+    """
+    etapes = []
+    for partie in _separe_generation_rapport(objectif):
+        agent_partie = (
+            agent if partie == objectif else AGENT_ECRITURE_FICHIERS
+        )
+        etapes.extend(
+            _separe_ecriture_execution_tests(agent_partie, partie)
+        )
+    return etapes
 
 
 def _est_verification_generique(agent, objectif):
@@ -236,9 +321,7 @@ def _normaliser_plan(plan, objectif_mission=""):
                     deps_positions.append(position)
 
         positions = []
-        for agent_cible, objectif_cible in (
-            _separe_ecriture_execution_tests(agent, objectif)
-        ):
+        for agent_cible, objectif_cible in _decouper_objectif(agent, objectif):
             agent_cible = _rediriger_ecriture_fichier(
                 agent_cible, objectif_cible
             )
@@ -253,9 +336,11 @@ def _normaliser_plan(plan, objectif_mission=""):
 
         orig_to_positions[index] = positions
 
-        # La sous-tache d'execution depend de celle qui ecrit le test.
-        if len(positions) == 2:
-            bruts[positions[1]]["deps_positions"].append(positions[0])
+        # Chaque etape d'un objectif composite depend de la precedente :
+        # les tests s'executent apres leur ecriture, le rapport apres
+        # l'execution reelle des tests.
+        for position, position_suivante in zip(positions, positions[1:]):
+            bruts[position_suivante]["deps_positions"].append(position)
 
     if not bruts:
         return []

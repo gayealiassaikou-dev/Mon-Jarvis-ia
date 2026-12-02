@@ -123,8 +123,31 @@ def _refus_autorisation(nom_outil, agent, outils_autorises):
     }
 
 
+# Un contenu qui decrit la tache a realiser n'est pas le contenu du fichier.
+# Ex. « contenant une fonction qui calcule la moyenne » : ecrire ce texte
+# dans le fichier produit une description de tache, jamais le code attendu.
+_CONTENU_DESCRIPTION_RE = re.compile(
+    r"\b(?:une?|la|le|les|des|du)\s+"
+    r"(?:fonction|programme|script|classe|module|rapport|tests?|resultats?|"
+    r"contenu|description|tableau|liste de)\b"
+    r"|\bqui\s+(?:calcule|calculent|retourne|retournent|affiche|affichent|"
+    r"permet|permettent|doit|doivent|prend|prennent|verifie|teste|contient)\b"
+    r"|\b(?:a\s+partir|en\s+te\s+basant|selon|d'apres|inspire)\b"
+)
+
+
+def _contenu_est_une_description(contenu):
+    """Vrai si le contenu decrit la tache au lieu d'etre son contenu."""
+    return bool(_CONTENU_DESCRIPTION_RE.search(_normaliser_demande(contenu)))
+
+
 def _extraire_chemin_et_contenu(objectif):
-    """Detecte 'cree le fichier X contenant Y' -> (X, Y)."""
+    """Detecte 'cree le fichier X contenant Y' -> (X, Y).
+
+    Un contenu qui decrit la tache (ex. « une fonction qui calcule la
+    moyenne ») n'est jamais ecrit : la fonction retourne (chemin, None) et
+    la demande part au LLM, seul capable d'ecrire le vrai code.
+    """
     patterns = [
         # "creer le fichier X contenant [exactement la chaine] Y"
         r"(?:cree|créé|creer|créer|ecris|écris|ecrire|écrire|crée|cree)\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+contenant\s+(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne|texte|contenu\s+)?\s*(.+)",
@@ -144,6 +167,8 @@ def _extraire_chemin_et_contenu(objectif):
             contenu = contenu.strip('"').strip("'").strip()
             contenu = re.sub(r'^(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne)\s+', '', contenu, flags=re.IGNORECASE)
             contenu = contenu.strip('"').strip("'").strip().rstrip(".,;")
+            if _contenu_est_une_description(contenu):
+                return chemin, None
             return chemin, contenu
     return None, None
 
@@ -235,8 +260,10 @@ def tenter(objectif, agent=None, outils_autorises=None,
         return None
 
     # 1. Creer fichier X contenant Y
+    # Un contenu qui decrit la tache n'est pas ecrit ici : il n'y a pas de
+    # contenu reel a ecrire, la demande revient au LLM.
     chemin, contenu = _extraire_chemin_et_contenu(obj)
-    if chemin:
+    if chemin and contenu is not None:
         refus = _refus_autorisation("ecrire_fichier", agent, outils_autorises)
         if refus:
             return refus
