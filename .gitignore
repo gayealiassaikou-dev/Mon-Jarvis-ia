@@ -110,3 +110,12 @@ generate_*.py
 core/*.bak*
 core/*.sauvegarde*
 core/*.avant*
+
+# Donnees runtime Sam Sarr (ne pas versionner)
+data/apprentissages.json
+data/budget_journalier.json
+data/missions.json
+data/missions_archive.json
+data/crystallized.json
+memory/memory_index.db
+memory/memoire_qualifiee.json
