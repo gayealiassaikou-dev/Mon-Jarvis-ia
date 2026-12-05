@@ -117,6 +117,25 @@ def _extraire_texte_pulaar(donnees):
     return None
 
 
+def _contient_pulaar(txt):
+    """Detecte si un texte contient du Pulaar Fouta-Toro (caracteres ou mots courants)."""
+    if not isinstance(txt, str) or not txt.strip():
+        return False
+    if any(c in txt for c in "\u0253\u0257\u01b4\u014b\u0272\u00f1\u0181\u018a\u01b3\u014a\u019d\u00d1"):
+        return True
+    mots_courts = ["jaboo", "pulaar", "pulaaku", "mi\u0257o", "hol", "mbele",
+                   "alhamdulillah", "jaaraama", "porojeeru", "wa\u0257en",
+                   "gollude", "nganndu", "yi\u0257i", "waawi", "jabomi"]
+    bas = " " + txt.lower() + " "
+    for m in mots_courts:
+        if (" " + m + " ") in bas or bas.startswith(" " + m + " ") or bas.endswith(" " + m + " "):
+            return True
+    for m in ["jam tan", "jam hiiri", "jam waali", "e jam"]:
+        if m in bas:
+            return True
+    return False
+
+
 class Jarvis(StartupMixin, VoiceLoopMixin):
     def __init__(self):
         self.config = self.charger_config()
@@ -232,6 +251,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         self.validation_manager.corrections_utilisees = 0
         self.logger.enregistrer(f"Commande reçue : {commande}")
         suivre("Analyse de la demande", "en_cours")
+        _pulaar_auto = _contient_pulaar(str(commande))
 
         # Autorisation prealable : une action sensible mise en attente ne
         # s'execute qu'apres un "oui" ou un "je confirme" explicite. La
@@ -823,6 +843,24 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 agent, outils_suggeres
             )
 
+            if _pulaar_auto:
+                contexte_complet += (
+                    "\n\nINSTRUCTION LANGUE : L'utilisateur t'ecrit en Pulaar Fouta-Toro. "
+                    "Reponds TOUJOURS en Pulaar Fouta-Toro (caracteres \u0253 \u0257 \u01b4 \u014b \u0272 \u00f1), "
+                    "meme si la phrase est melangee avec des mots francais. Ne reponds pas en francais."
+                )
+                try:
+                    from core import client_pulaar as _dp_ctx
+                    _r_ctx = _dp_ctx.traduire(str(commande), limit=2)
+                    if _r_ctx.get("ok") and _r_ctx.get("trouve"):
+                        _tr = (_r_ctx.get("donnees") or {}).get("translation")
+                        if _tr:
+                            contexte_complet += (
+                                "\n\nComprehension Pulaar (Daande Lenol) : " + str(_tr)
+                            )
+                except Exception:
+                    pass
+
             suivre("Appel du moteur IA", "en_cours")
             debut_mesure = time.perf_counter()
             reponse = self.ai_engine.demander(
@@ -840,10 +878,10 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             suivre("Validation de la réponse", "en_cours")
             validation = self.validation_manager.valider(
                 reponse, mission_id, self.ai_engine.derniers_resultats_outils,
-                outils_attendus=bool(outils_autorises) or any(
+                outils_attendus=(bool(outils_autorises) or any(
                     isinstance(o, str) and o in str(commande)
                     for o in self.decision_engine.outils_disponibles
-                ),
+                )) and not _pulaar_auto,
             )
 
             # Le CoordinationManager décide de la suite à donner.
