@@ -118,21 +118,35 @@ def _extraire_texte_pulaar(donnees):
 
 
 def _contient_pulaar(txt):
-    """Detecte si un texte contient du Pulaar Fouta-Toro (caracteres ou mots courants)."""
+    """Detecte Pulaar Fouta-Toro (caracteres, mots courants, variantes mal orthographiees)."""
     if not isinstance(txt, str) or not txt.strip():
         return False
+    # 1) Caracteres implosifs Fouta-Toro
     if any(c in txt for c in "\u0253\u0257\u01b4\u014b\u0272\u00f1\u0181\u018a\u01b3\u014a\u019d\u00d1"):
         return True
-    mots_courts = ["jaboo", "pulaar", "pulaaku", "mi\u0257o", "hol", "mbele",
-                   "alhamdulillah", "jaaraama", "porojeeru", "wa\u0257en",
-                   "gollude", "nganndu", "yi\u0257i", "waawi", "jabomi"]
+    # 2) Mots Pulaar courants (liste etendue, tolerante aux fautes)
     bas = " " + txt.lower() + " "
-    for m in mots_courts:
+    mots = [
+        "pulaar", "pular", "pulaaku", "pulagu", "peul", "fulbe",
+        "jaboo", "jabomi", "jaraama", "jaaraama", "alhamdulillah", "alhamdulillaahi",
+        "mi\u0257o", "mi\u0257on", "hol", "mbele", "ko woni", "ko w\u0257i",
+        "waawi", "waa\u00f0i", "nganndu", "yi\u0257i", "yi\u00f0i", "porojeeru",
+        "gollude", "wa\u0257en", "wa\u00f0en", "yoon", "jox", "joxe",
+        "ada", "ana", "nana", "nani", "nan", "hakkille", "fof",
+        "jam tan", "jam hiiri", "jam waali", "e jam", "jam tun",
+        "daande", "dannde", "dande", "lenol", "lénol", "daandé",
+        "sama", "maa", "men", "en", "ko", "e", "la", "won",
+        "bu dëgg", "bu deg", "deg", "dëgg", "waaw", "waa",
+        "sahaa", "sahaba", "ja\u014bgude", "janngude", "jangude",
+    ]
+    for m in mots:
         if (" " + m + " ") in bas or bas.startswith(" " + m + " ") or bas.endswith(" " + m + " "):
             return True
-    for m in ["jam tan", "jam hiiri", "jam waali", "e jam"]:
-        if m in bas:
-            return True
+    # 3) Fallback ratio : si >=2 mots parmi une petite liste tres courante
+    tres_courants = ["jam", "ko", "mi", "en", "e", "la", "maa", "men"]
+    cnt = sum(1 for w in bas.split() if w in tres_courants)
+    if cnt >= 2 and len(bas.split()) <= 8:
+        return True
     return False
 
 
@@ -845,9 +859,12 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
 
             if _pulaar_auto:
                 contexte_complet += (
-                    "\n\nINSTRUCTION LANGUE : L'utilisateur t'ecrit en Pulaar Fouta-Toro. "
-                    "Reponds TOUJOURS en Pulaar Fouta-Toro (caracteres \u0253 \u0257 \u01b4 \u014b \u0272 \u00f1), "
-                    "meme si la phrase est melangee avec des mots francais. Ne reponds pas en francais."
+                    "\n\nINSTRUCTION LANGUE STRICTE : L'utilisateur t'ecrit en Pulaar. "
+                    "Reponds TOUJOURS en Pulaar Fouta-Toro du Senegal et de la Mauritanie. "
+                    "Utilise EXCLUSIVEMENT les caracteres implosifs \u0253 \u0257 \u01b4 \u014b \u0272 \u00f1. "
+                    "N'utilise JAMAIS les formes Fouta-Djallon (Guinee) : pas de \u00eb, \u00e0, \u00f4, pas de 'jëgg', pas de 'jàngal', pas de 'yoon'. "
+                    "Ecris ɓiɗɗo (pas biddo), jam tan (pas djam tan), Pulaaku (pas Pulagu). "
+                    "Meme si la phrase est melangee avec du francais, reponds en Pulaar Fouta-Toro authentique."
                 )
                 try:
                     from core import client_pulaar as _dp_ctx
