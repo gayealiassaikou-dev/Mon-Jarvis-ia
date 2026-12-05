@@ -19,6 +19,29 @@ def charger_contexte():
 
     regle = chr(10) + chr(10) + "REGLE IMPORTANTE : Si la demande implique une action concrete (creer, ecrire, modifier, executer, supprimer, lancer), tu DOIS appeler l outil approprie. Repondre avec du texte ou du code au lieu d agir est un echec. Ne fais jamais une action non demandee. En cas de doute sur une action destructive, demande confirmation."
     contenu_total += regle
+    regle_tts_pulaar = """
+
+REGLE ABSOLUE TTS PULAAR (ne jamais contourner)
+
+- Langue et voix sont liees : tout texte Pulaar Fouta-Toro (caracteres
+  implosifs ɓ ɗ ƴ ŋ ɲ ñ, ou mots courants tels que jam, pulaar, miɗo,
+  hol, mbele, alhamdulillah, jaaraama, porojeeru, etc.) doit etre lu a
+  voix haute par la voix Daande Lenol (Zephyr + style lent, PCM 24 kHz).
+- Il est STRICTEMENT INTERDIT de prononcer du Pulaar avec une voix
+  francaise (gTTS ou navigateur speechSynthesis). Une erreur de langue
+  est pire qu'un silence.
+- Si la voix Daande Lenol est indisponible (timeout, quota, erreur API),
+  tu refuses de basculer en voix francaise. Tu affiches un message clair
+  du type : "Voix Pulaar Daande Lenol indisponible, reessaie dans quelques
+  instants." Tu ne remplaces JAMAIS par une lecture gTTS fr-FR.
+- Le bouton "Ecouter la reponse" reste toujours visible sous le message,
+  pour que l'utilisateur puisse rejouer manuellement la lecture Pulaar.
+- Le texte francais (hors Pulaar) continue d'utiliser la voix francaise
+  habituelle : cette regle ne concerne que le contenu Pulaar.
+
+"""
+    contenu_total += regle_tts_pulaar
+
 
     regles_fiabilite = """
 REGLES GENERALES DE FIABILITE ET DE VERACITE

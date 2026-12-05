@@ -84,6 +84,39 @@ def _est_refus(texte):
     return _normaliser_reponse(texte) in _REFUS
 
 
+
+
+def _extraire_texte_pulaar(donnees):
+    """Extrait un texte lisible d'une reponse Daande Lenol.
+    Retourne None si impossible (le caller fera un fallback)."""
+    if not isinstance(donnees, dict):
+        return None
+    t = donnees.get("translation")
+    if isinstance(t, str) and t.strip():
+        return t.strip()
+    pd = donnees.get("primaryDefinition")
+    if isinstance(pd, dict):
+        txt = pd.get("sensOuTraduction") or pd.get("definition")
+        if isinstance(txt, str) and txt.strip():
+            return txt.strip()
+    results = donnees.get("results")
+    if isinstance(results, list) and results:
+        r0 = results[0]
+        if isinstance(r0, dict):
+            txt = r0.get("contenuPertinent") or r0.get("motOuExpression")
+            if isinstance(txt, str) and txt.strip():
+                return txt.strip()
+    ct = donnees.get("correctedText")
+    if isinstance(ct, str) and ct.strip():
+        return ct.strip()
+    hints = donnees.get("matchedHints")
+    if isinstance(hints, list) and hints and isinstance(hints[0], dict):
+        phon = hints[0].get("phonetique")
+        if isinstance(phon, str) and phon.strip():
+            return phon.strip()
+    return None
+
+
 class Jarvis(StartupMixin, VoiceLoopMixin):
     def __init__(self):
         self.config = self.charger_config()
@@ -474,6 +507,99 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             recherche_github = any(mot in demande_normalisee for mot in (
                 "github", "git hub", "repository"
             ))
+            # Daande Lenol : integration Pulaar en lecture seule.
+            # Apres securite et actions deterministes, avant le cerveau local.
+            if "Commande inconnue" in resultat and not agent_force:
+                import re as _re_pulaar
+                import json as _json_pulaar
+
+                _m_pulaar = _re_pulaar.match(
+                    r"^\s*(?:pulaar|daand[eé]\s+pulaar)\s+"
+                    r"(traduire|traduis|analyse|analyser|définir|definir|"
+                    r"orthographe|corriger|rechercher|chercher|"
+                    r"prononcer|prononciation)"
+                    r"(?:\s+vers\s+(pulaar|français|francais|bilingue))?"
+                    r"\s*[:\-]\s*(.+?)\s*$",
+                    str(commande),
+                    _re_pulaar.IGNORECASE,
+                )
+
+                if _m_pulaar:
+                    _action = _m_pulaar.group(1).casefold()
+                    _cible = _m_pulaar.group(2)
+                    _texte_pulaar = _m_pulaar.group(3).strip()
+
+                    try:
+                        from core import client_pulaar as _daande
+
+                        if _action in ("traduire", "traduis"):
+                            _langues = {
+                                "pulaar": "pulaar",
+                                "français": "french",
+                                "francais": "french",
+                                "bilingue": "bilingual",
+                            }
+                            _args = {}
+                            if _cible:
+                                _args["targetLanguage"] = _langues[_cible.casefold()]
+                            _res_pulaar = _daande.traduire(_texte_pulaar, **_args)
+                        elif _action in ("analyse", "analyser"):
+                            _res_pulaar = _daande.analyser_phrase(_texte_pulaar)
+                        elif _action in ("définir", "definir"):
+                            _res_pulaar = _daande.definir_mot(_texte_pulaar)
+                        elif _action in ("orthographe", "corriger"):
+                            _res_pulaar = _daande.verifier_orthographe(_texte_pulaar)
+                        elif _action in ("rechercher", "chercher"):
+                            _res_pulaar = _daande.chercher_connaissance(_texte_pulaar)
+                        else:
+                            _res_pulaar = _daande.prononcer(_texte_pulaar)
+
+                        if not isinstance(_res_pulaar, dict) or not _res_pulaar.get("ok"):
+                            _erreur = (
+                                _res_pulaar.get("erreur", {}).get("message")
+                                if isinstance(_res_pulaar, dict) else None
+                            )
+                            _msg_pulaar = _erreur or (
+                                "Daandé Lénol n'a pas pu traiter cette demande."
+                            )
+                        elif not _res_pulaar.get("trouve"):
+                            _msg_pulaar = (
+                                _res_pulaar.get("message")
+                                or "Aucune donnée Pulaar validée disponible dans Daandé Lénol."
+                            )
+                        else:
+                            _texte_propre = _extraire_texte_pulaar(
+                                _res_pulaar.get("donnees")
+                            )
+                            if _texte_propre:
+                                _msg_pulaar = _texte_propre
+                            else:
+                                _msg_pulaar = (
+                                    "Résultat Daandé Lénol — Pulaar Fouta-Toro :\n"
+                                    + _json_pulaar.dumps(
+                                        _res_pulaar.get("donnees"),
+                                        ensure_ascii=False,
+                                        indent=2,
+                                    )
+                                )
+
+                        self.logger.enregistrer("[DAANDE PULAAR] Demande traitée.")
+                    except Exception as _erreur_pulaar:
+                        _msg_pulaar = (
+                            "Erreur pendant l'appel à Daandé Lénol : "
+                            + type(_erreur_pulaar).__name__
+                        )
+                        self.logger.enregistrer(
+                            "[DAANDE PULAAR] Erreur : "
+                            + type(_erreur_pulaar).__name__
+                        )
+
+                    print(_msg_pulaar)
+                    self.memory_manager.ajouter_echange(commande, _msg_pulaar)
+                    if retourner_reponse:
+                        return _msg_pulaar
+                    return
+
             reponse_locale = (
                 None if recherche_github
                 else self.local_brain.repondre(commande)
@@ -489,6 +615,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 if retourner_reponse:
                     return reponse_locale
                 return
+
             # Interception planification : "planifie X en N etapes"
             import re as _re_plan
             m_plan = _re_plan.match(r"^\s*(?:planifie|planifier|organise|decompose)(?:\s+et\s+(?:execute|executer|lance|lance))?\s+(.+?)(?:\s+en\s+(\d+)\s+(?:etapes?|taches?|sous-taches?))?\s*$", commande, _re_plan.IGNORECASE)
@@ -669,11 +796,13 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 )
                 if lignes_qualifiees:
                     contexte_complet += (
-                        "\n\nSouvenirs qualifiés (fiabilité indiquée) :\n"
+                        "\n\nSouvenirs qualifiés (fiabilité indiquée). RÈGLE IMPÉRATIVE : tout contenu Pulaar issu dun souvenir [a verifier] doit commencer par « Non validé : ». Indiquer explicitement que la formulation est provisoire et non confirmée par une personne compétente du Fouta-Toro. Ne jamais présenter une traduction ou une prononciation incertaine comme un fait établi. Les souvenirs [obsolete] ne doivent pas être utilisés comme connaissances actuelles. Si aucune validation nest disponible, le dire clairement.\n"
                         + "\n".join(ligne[:300] for ligne in lignes_qualifiees)
                     )
             except Exception:
                 pass
+
+            contexte_complet += "\n\nREGLE FORMAT PULAAR (imperative) : Ne reproduis JAMAIS un JSON brut dans tes reponses. Si un souvenir, un echange anterieur, un outil ou une memoire contient un JSON Daande Lenol, extrais uniquement la valeur utile (translation, sensOuTraduction, traductionOuSens, correctedText) et reponds en texte naturel."
 
             historique = self.memory_manager.obtenir_historique_recent()
 

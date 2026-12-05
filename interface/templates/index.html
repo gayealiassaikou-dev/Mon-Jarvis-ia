@@ -106,6 +106,23 @@ const accueil = document.getElementById('accueil');
 const FENCE = String.fromCharCode(96).repeat(3);
 let occupe = false;
 let lectureVocaleActivee = false;
+let voixForceeOff = false;
+let _audioUnlocked = false;
+function _unlockAudio() {
+    if (_audioUnlocked) return;
+    try {
+        const _s = new Audio("data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA");
+        _s.volume = 0;
+        const _p = _s.play();
+        if (_p && _p.then) {
+            _p.then(() => { _audioUnlocked = true; }).catch(() => {});
+        }
+    } catch (e) {}
+}
+["click","touchstart","keydown","submit","pointerdown"].forEach(function(evt){
+    document.addEventListener(evt, _unlockAudio, { passive: true, capture: true });
+});
+
 let confirmationVocaleEnAttente = false;
 let audioVocalEnCours = null;
 
@@ -531,6 +548,16 @@ async function envoyer(texte) {
 
     const commande = normaliserCommande(texte);
 
+    // Patch 6 : detection directe des demandes de voix haute
+    if (/(repond|reponds|lis|parle|active|allume|mets|utilise)\s+.*(voix|haute voix|audio)/i.test(texte) ||
+        /(a|à|en)\s+haute\s+voix/i.test(texte)) {
+        lectureVocaleActivee = true;
+        voixForceeOff = false;
+    }
+    if (/(arrete|stop|desactive|coupe).*(voix|lecture|parler)/i.test(commande)) {
+        voixForceeOff = true;
+    }
+
     if (confirmationVocaleEnAttente &&
         /^(oui|ouais|daccord|dac|bien sur|vas y|fais ca|fait ca)(\b|\s)/.test(commande)) {
         confirmationVocaleEnAttente = false;
@@ -704,8 +731,11 @@ async function envoyer(texte) {
             // Pas de streaming : utiliser l'animation typing classique
             await ecrire(zone, reponseFinale || 'Reponse vide.');
         }
-        if (lectureVocaleActivee) {
-            await lireReponseAudio(reponseFinale || 'Reponse vide.', zone);
+        const _txt_final = reponseFinale || '';
+        const _estPulaar = /[ɓɗƴŋɲñƁƊƳŊƝÑ]/.test(_txt_final) ||
+                           /\b(jam|pulaar|miɗo|hol|alhamdulillah|jaaraama|e jam|ko |ñaaw|mbele)\b/i.test(_txt_final);
+        if ((lectureVocaleActivee || _estPulaar) && !voixForceeOff) {
+            await lireReponseAudio(_txt_final || 'Reponse vide.', zone);
         }
         if (ouvrirUrlFinal) {
             ouvrirMusique(ouvrirUrlFinal, zone);

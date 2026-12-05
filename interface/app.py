@@ -336,16 +336,57 @@ def synthetiser_audio():
     if not isinstance(texte, str) or not texte.strip():
         return jsonify({"erreur": "Texte vide."}), 400
 
+    # Detection Pulaar Fouta-Toro : caracteres implosifs ou mots frequents.
+    CARACTERES_PULAAR = set("ɓɗƴŋɲñƁƊƳŊƝÑ")
+    MOTS_PULAAR = ("pulaar", "pulaaku", "fouta-toro", "fouta toro",
+                   "daande", "daandé", "ɓiɗɗo", "jaaraama", "alhamdulillaahi",
+                   "jam tan", "jam hiiri", "jam waali",
+                   "miɗo", "eey", "hol ", "ko ", "mbele", "alhamdulillah",
+                   "mbaaw", "nganndu", "yiɗi", "waɗen", "gollude", "porojeeru")
+    texte_min = texte.lower()
+    est_pulaar = bool(set(texte) & CARACTERES_PULAAR) or any(
+        m in texte_min for m in MOTS_PULAAR
+    )
+
+    # 1) Voix Pulaar via Daande Lenol (Zephyr + style lent, valide humainement)
+    if est_pulaar:
+        try:
+            from core import client_pulaar as _daande
+            r = _daande.prononcer_audio(texte.strip(), voiceName="Zephyr", style="lent")
+            if r.get("ok"):
+                wav = r["donnees"]["wav_bytes"]
+                app.logger.info("[TTS Pulaar] Daande Zephyr/lent, %d octets", len(wav))
+                return send_file(
+                    BytesIO(wav),
+                    mimetype="audio/wav",
+                    download_name="sam-sarr-pulaar.wav",
+                )
+            msg = (r.get("erreur") or {}).get("message", "?")
+            app.logger.warning("[TTS Pulaar] Daande echec : %s", msg)
+        except Exception:
+            app.logger.exception("[TTS Pulaar] Exception, repli gTTS")
+
+    # REGLE ABSOLUE : si Pulaar detecte, JAMAIS de gTTS francais.
+    # On renvoie une erreur explicite : mieux vaut silence qu'erreur de langue.
+    if est_pulaar:
+        app.logger.error("[TTS Pulaar] Daande indisponible ET texte Pulaar -> REFUS gTTS francais (regle absolue)")
+        return jsonify({
+            "erreur": "Voix Pulaar (Daande Lenol) indisponible. Reessaie dans quelques secondes.",
+            "est_pulaar": True,
+            "regle": "no_gtss_on_pulaar"
+        }), 503
+
+    # 2) Repli gTTS francais (uniquement pour texte non-Pulaar)
     try:
         audio = voice.generer_audio_gtts(texte)
         return send_file(
             audio,
             mimetype="audio/mpeg",
-            download_name="sam-sarr.mp3"
+            download_name="sam-sarr.mp3",
         )
     except Exception:
-        app.logger.exception("Erreur de synthèse gTTS")
-        return jsonify({"erreur": "Synthèse vocale indisponible."}), 500
+        app.logger.exception("Erreur de synthese gTTS")
+        return jsonify({"erreur": "Synthese vocale indisponible."}), 500
 
 
 @app.route("/api/audio/transcrire", methods=["POST"])
@@ -439,6 +480,52 @@ def _demande_musique(message):
     return titre, "https://www.youtube.com/results?search_query=" + urllib.parse.quote_plus(titre)
 
 
+
+def _nettoyer_reponse_pulaar(reponse):
+    """Extrait un texte lisible d'une reponse Pulaar JSON de Daande Lenol.
+    Retourne la reponse inchangee si ce n'est pas du JSON Daande. Aucune exception."""
+    if not isinstance(reponse, str):
+        return str(reponse)
+    if "Résultat Daandé Lénol" not in reponse:
+        return reponse
+    idx = reponse.find("{")
+    if idx < 0:
+        return reponse
+    try:
+        payload = _json.loads(reponse[idx:])
+    except Exception:
+        return reponse
+    if not isinstance(payload, dict):
+        return reponse
+    texte = None
+    if isinstance(payload.get("translation"), str) and payload["translation"].strip():
+        texte = payload["translation"]
+    elif isinstance(payload.get("primaryDefinition"), dict):
+        pd = payload["primaryDefinition"]
+        texte = pd.get("sensOuTraduction") or pd.get("definition")
+    elif isinstance(payload.get("matches"), list) and payload["matches"]:
+        m = payload["matches"][0]
+        if isinstance(m, dict):
+            texte = m.get("traductionOuSens") or m.get("motOuExpression")
+    elif isinstance(payload.get("results"), list) and payload["results"]:
+        r0 = payload["results"][0]
+        if isinstance(r0, dict):
+            texte = r0.get("contenuPertinent") or r0.get("motOuExpression")
+    elif isinstance(payload.get("correctedText"), str) and payload["correctedText"].strip():
+        texte = payload["correctedText"]
+    elif isinstance(payload.get("matchedHints"), list) and payload["matchedHints"]:
+        h = payload["matchedHints"][0]
+        if isinstance(h, dict):
+            texte = h.get("phonetique")
+    if not texte:
+        for k in ("definition", "sensOuTraduction", "message"):
+            v = payload.get(k)
+            if isinstance(v, str) and v.strip():
+                texte = v
+                break
+    return (texte.strip() if texte else reponse)
+
+
 @app.route("/chat", methods=["POST"])
 def chat():
     data = request.get_json(silent=True) or {}
@@ -511,7 +598,7 @@ def chat():
         app.logger.exception("Erreur lors de la sauvegarde de la réponse")
 
     return jsonify({
-        "reponse": str(reponse),
+        "reponse": _nettoyer_reponse_pulaar(str(reponse)),
         "demande_id": demande_id,
         "conversation_id": conversation_id,
         "ouvrir_url": ouvrir_url,
@@ -564,6 +651,7 @@ def chat_stream():
                     demande_id=demande_id,
                     on_chunk=_on_chunk,
                 )
+            resultat_final["reponse"] = _nettoyer_reponse_pulaar(str(resultat_final["reponse"]))
             resultat_final["succes"] = True
         except Exception as e:
             app.logger.exception("Erreur /chat/stream")
