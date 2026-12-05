@@ -17,6 +17,10 @@ Interdits :
 
 Ordre obligatoire :
 1. Appelle `ecrire_fichier` avec le contenu reel du fichier.
+   Le contenu doit etre le code Python reel, jamais la description de la
+   tache. Un fichier `.py` dont le contenu n'est pas du Python valide est
+   refuse par l'outil : dans ce cas, corrige le contenu, ne contourne pas
+   le controle.
 2. Appelle `executer_programme_python` pour verifier.
 3. Rapporte la sortie REELLE de l'outil, pas une sortie inventee.
 

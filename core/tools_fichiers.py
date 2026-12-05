@@ -1,4 +1,5 @@
 """Outils fichiers et dossiers."""
+import ast
 import unicodedata
 import os
 import difflib
@@ -419,6 +420,28 @@ def lire_fichier(chemin):
         if fd != -1:
             os.close(fd)
 
+def _erreur_syntaxe_python(chemin, contenu):
+    """Refuse d'ecrire un fichier .py dont le contenu n'est pas du Python.
+
+    Une description de tache recopiee comme contenu n'est pas du code :
+    elle doit etre refusee avant toute ecriture, jamais stockee puis
+    presentee comme un succes.
+    """
+    chemin_normalise = str(chemin or "").replace("\\", "/").lower()
+    if not chemin_normalise.endswith(".py"):
+        return None
+    try:
+        ast.parse(contenu, filename=str(chemin))
+    except SyntaxError as exc:
+        return (
+            f"Erreur : contenu Python invalide pour {chemin} "
+            f"(ligne {exc.lineno}) : {exc.msg}. "
+            "Le contenu doit etre le code Python reel, "
+            "pas la description de la tache."
+        )
+    return None
+
+
 def ecrire_fichier(chemin, contenu):
     chemin_complet = os.path.abspath(os.path.join(DOSSIER_AUTORISE, chemin))
 
@@ -438,6 +461,10 @@ def ecrire_fichier(chemin, contenu):
 
     if not isinstance(contenu, str):
         return "Erreur : le contenu du fichier doit être du texte."
+
+    erreur_syntaxe = _erreur_syntaxe_python(chemin, contenu)
+    if erreur_syntaxe:
+        return erreur_syntaxe
 
     # Sauvegarde automatique avant toute modification d'un fichier existant.
     # Best-effort : une copie impossible ne bloque pas l'ecriture validee.

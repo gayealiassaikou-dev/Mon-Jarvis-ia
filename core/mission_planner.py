@@ -126,7 +126,7 @@ _ECRITURE_FICHIER_RE = re.compile(
     r"\b(?:ecris|ecrit|ecrire|ecrivez|cree|creer|creez|ajoute|ajouter|ajoutez|"
     r"modifie|modifier|modifiez|genere|generer|generez|implemente|implementer)\b"
     r"[\s\S]{0,80}?"
-    r"\b(?:fichier|fichiers|test|tests)\b"
+    r"\b(?:fichiers?|tests?(?:_[A-Za-z0-9_.]*)?)\b"
 )
 
 
@@ -144,6 +144,139 @@ def _rediriger_ecriture_fichier(agent, objectif):
     if not _ECRITURE_FICHIER_RE.search(_sans_accents(objectif)):
         return agent
     return AGENT_ECRITURE_FICHIERS
+
+
+# Une sous-tache qui demande a la fois d'ecrire et d'executer des tests
+# exige deux agents : le developpeur ecrit, le testeur execute.
+_ECRITURE_TEST_RE = re.compile(
+    r"\b(?:ecris|ecrire|ecrit|ecrivez|cree|creer|creez|ajoute|ajouter|"
+    r"ajoutez|genere|generer|implemente|implementer|modifie|modifier)\b"
+    r"\s+(?:un\s+|une\s+|le\s+|la\s+|les\s+|des\s+|ce\s+|cette\s+)?"
+    r"(?:fichiers?|tests?(?:_[A-Za-z0-9_.]*)?)\b"
+    r"|\becrire\s+et\s+executer\s+(?:des\s+|les\s+)?tests?\b"
+)
+_EXECUTION_TEST_RE = re.compile(
+    r"\b(?:execute|executer|executez|lance|lancer|lancez|run|"
+    r"verifie|verifier|verifiez|valide|valider)\b"
+    r"\s+(?:les\s+|le\s+|des\s+|ces\s+)?tests?\b"
+)
+# Verbe d'execution seul, quand l'objectif ecrit deja des tests.
+_EXECUTION_VERBE_RE = re.compile(
+    r"\b(?:ex[ée]cute|ex[ée]cuter|ex[ée]cutez|lance|lancer|lancez|run)\b",
+    re.IGNORECASE,
+)
+_CHEMIN_TEST_RE = re.compile(r"([^\s,;:'\"]+\.py)")
+
+# Generation d'un rapport : elle doit suivre les resultats reels.
+_GENERATION_RAPPORT_RE = re.compile(
+    r"\b(?:genere|generer|generez|produis|produire|redige|rediger|"
+    r"ecris|ecrire|ecrit|cree|creer|creez|fais|faire)\b"
+    r"[\s\S]{0,60}?\brapport\b"
+)
+
+
+def _rapport_apres_preuve(rapport):
+    """Rappelle qu'un rapport exige des resultats reels et verifies."""
+    if "resultat" not in _sans_accents(rapport):
+        rapport = (
+            rapport.rstrip(" .,;")
+            + " a partir des resultats reels et verifies des sous-taches "
+            "precedentes (sortie pytest incluse) ; n'invente aucun resultat"
+        )
+    return rapport[:300]
+
+
+def _separe_generation_rapport(objectif):
+    """Isole la generation d'un rapport dans une sous-tache dediee.
+
+    Un rapport melange a la creation du code serait ecrit sans preuve :
+    il doit etre produit apres l'execution reelle des tests.
+    """
+    correspondance = _GENERATION_RAPPORT_RE.search(_sans_accents(objectif))
+    if not correspondance:
+        return [objectif]
+
+    avant = objectif[:correspondance.start()]
+    avant = re.sub(r"[\s,;.\-]*(?:et|puis|ensuite)?[\s,;.\-]*$", "", avant)
+    if not avant.strip():
+        return [objectif]
+
+    rapport = objectif[correspondance.start():].strip(" ,;.")
+    return [avant, _rapport_apres_preuve(rapport)]
+
+
+def _separe_ecriture_execution_tests(agent, objectif):
+    """Separe « ecrire et executer des tests » en deux sous-taches.
+
+    Le testeur n'a pas ``ecrire_fichier`` et le developpeur n'a pas
+    ``executer_tests_python`` : une seule sous-tache ne peut pas faire les
+    deux sans echouer ou sans demander a l'utilisateur d'agir a sa place.
+    """
+    texte = _sans_accents(objectif)
+    ecrit_tests = _ECRITURE_TEST_RE.search(texte)
+    execute_tests = _EXECUTION_TEST_RE.search(texte)
+    # « ajoute un test, l'execute » : l'execution suit l'ecriture du test.
+    execute_sans_mot_tests = bool(
+        ecrit_tests and _EXECUTION_VERBE_RE.search(texte)
+    )
+    if not (ecrit_tests and (execute_tests or execute_sans_mot_tests)):
+        return [(agent, objectif)]
+
+    # Le developpeur n'execute pas : l'execution sort de son objectif.
+    avant = objectif
+    if execute_sans_mot_tests and not execute_tests:
+        execution_originale = _EXECUTION_VERBE_RE.search(objectif)
+        if execution_originale:
+            avant = objectif[:execution_originale.start()]
+            avant = re.sub(
+                r"[\s,;.\-]*(?:et|puis|ensuite)?[\s,;.\-]*$",
+                "",
+                avant,
+            )
+        if not avant.strip():
+            avant = objectif
+
+    # Seul un fichier de test est execute : le programme lui-meme n'est pas
+    # un test. Le dernier chemin ``test_*.py`` est prefere.
+    chemins = [
+        chemin.strip("'\".,;:")
+        for chemin in _CHEMIN_TEST_RE.findall(objectif)
+    ]
+    fichiers_test = [
+        chemin for chemin in chemins
+        if chemin.replace("\\", "/").rsplit("/", 1)[-1].startswith("test_")
+    ]
+    if fichiers_test:
+        execution = "Executer les tests " + fichiers_test[-1]
+    else:
+        execution = (
+            "Executer les tests ecrits dans la sous-tache precedente "
+            "et rapporter la sortie reelle de pytest"
+        )
+
+    return [
+        (AGENT_ECRITURE_FICHIERS, avant[:300]),
+        ("08_testeur_ia", execution[:300]),
+    ]
+
+
+def _decouper_objectif(agent, objectif):
+    """Sequence d'etapes (agent, objectif) pour un objectif composite.
+
+    1. la generation d'un rapport devient une etape a part, apres les
+       resultats reels ;
+    2. l'ecriture et l'execution des tests sont separees entre le
+       developpeur et le testeur.
+    """
+    etapes = []
+    for partie in _separe_generation_rapport(objectif):
+        agent_partie = (
+            agent if partie == objectif else AGENT_ECRITURE_FICHIERS
+        )
+        etapes.extend(
+            _separe_ecriture_execution_tests(agent_partie, partie)
+        )
+    return etapes
 
 
 def _est_verification_generique(agent, objectif):
@@ -167,52 +300,73 @@ def _normaliser_plan(plan, objectif_mission=""):
         return []
 
     bruts = []
-    for sous_tache in plan:
+    orig_to_positions = {}
+    for index, sous_tache in enumerate(plan):
         if not isinstance(sous_tache, dict):
             continue
         objectif = str(sous_tache.get("objectif", "")).strip()
         if not objectif:
             continue
         agent = _agent_valide(sous_tache.get("agent"), objectif)
-        agent = _rediriger_ecriture_fichier(agent, objectif)
-        if _est_verification_generique(agent, objectif):
-            continue
         dependances = sous_tache.get("dependances", []) or []
         if not isinstance(dependances, list):
             dependances = []
-        bruts.append({
-            "agent": agent,
-            "objectif": objectif[:300],
-            "deps_brutes": dependances,
-        })
+
+        deps_positions = []
+        for dependance in dependances:
+            if not isinstance(dependance, int):
+                continue
+            for position in orig_to_positions.get(dependance, []):
+                if position not in deps_positions:
+                    deps_positions.append(position)
+
+        positions = []
+        for agent_cible, objectif_cible in _decouper_objectif(agent, objectif):
+            agent_cible = _rediriger_ecriture_fichier(
+                agent_cible, objectif_cible
+            )
+            if _est_verification_generique(agent_cible, objectif_cible):
+                continue
+            positions.append(len(bruts))
+            bruts.append({
+                "agent": agent_cible,
+                "objectif": objectif_cible[:300],
+                "deps_positions": list(deps_positions),
+            })
+
+        orig_to_positions[index] = positions
+
+        # Chaque etape d'un objectif composite depend de la precedente :
+        # les tests s'executent apres leur ecriture, le rapport apres
+        # l'execution reelle des tests.
+        for position, position_suivante in zip(positions, positions[1:]):
+            bruts[position_suivante]["deps_positions"].append(position)
 
     if not bruts:
         return []
 
-    index_map = {}
     position_vue = {}
+    pos_vers_valide = {}
     valides = []
-    for index, item in enumerate(bruts):
+    for position, item in enumerate(bruts):
         cle = (item["agent"], item["objectif"].casefold())
         if cle in position_vue:
-            index_map[index] = position_vue[cle]
+            pos_vers_valide[position] = position_vue[cle]
             continue
         position_vue[cle] = len(valides)
-        index_map[index] = len(valides)
+        pos_vers_valide[position] = len(valides)
         valides.append({
             "agent": item["agent"],
             "objectif": item["objectif"],
             "dependances": [],
-            "origine": index,
+            "position": position,
         })
 
     for item in valides:
         dependances = []
-        for dependance in bruts[item["origine"]]["deps_brutes"]:
-            if not isinstance(dependance, int):
-                continue
-            cible = index_map.get(dependance)
-            if cible is None or cible >= index_map[item["origine"]]:
+        for dep_position in bruts[item["position"]]["deps_positions"]:
+            cible = pos_vers_valide.get(dep_position)
+            if cible is None or cible >= pos_vers_valide[item["position"]]:
                 continue
             if cible not in dependances:
                 dependances.append(cible)
@@ -220,7 +374,7 @@ def _normaliser_plan(plan, objectif_mission=""):
 
     valides = valides[:MAX_SOUS_TACHES]
     for item in valides:
-        item.pop("origine", None)
+        item.pop("position", None)
 
     return valides[:MAX_SOUS_TACHES]
 

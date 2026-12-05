@@ -280,16 +280,68 @@ def reparer_syntaxe_python(chemin):
         return f"Erreur pendant la réparation : {exc}"
 
 
-def executer_tests_python():
-    """Execute toute la suite de tests pytest du depot."""
+def _cible_tests_python(chemin):
+    """Valide un fichier de tests sous ``tests/`` ou ``espace_travail/``."""
+    if not isinstance(chemin, str) or not chemin.strip():
+        return None, "Erreur : chemin de tests absent."
+
+    racine_reelle = os.path.realpath(DOSSIER_AUTORISE)
+    reel = os.path.realpath(
+        os.path.abspath(os.path.join(DOSSIER_AUTORISE, chemin.strip()))
+    )
+
+    autorise = False
+    for dossier in (
+        os.path.join(racine_reelle, "tests"),
+        os.path.join(racine_reelle, "espace_travail"),
+    ):
+        dossier_reel = os.path.realpath(dossier)
+        try:
+            if os.path.commonpath([reel, dossier_reel]) == dossier_reel:
+                autorise = True
+                break
+        except ValueError:
+            continue
+
+    if not autorise:
+        return None, (
+            "Erreur : les tests doivent se trouver sous tests/ "
+            "ou espace_travail/."
+        )
+
+    if _fichier_protege(reel):
+        return None, "Erreur : accès refusé, fichier ou dossier protégé."
+
+    if not reel.endswith(".py") or not os.path.isfile(reel):
+        return None, "Erreur : fichier de tests Python introuvable."
+
+    return os.path.relpath(reel, racine_reelle), None
+
+
+def executer_tests_python(chemin=None):
+    """Execute pytest sur toute la suite ou sur un fichier de tests precis.
+
+    Sans argument : suite complete du depot (comportement historique).
+    Avec ``chemin`` : uniquement ce fichier, sous ``tests/`` ou
+    ``espace_travail/``. Aucun test collecte (code 5) est un echec, jamais
+    un succes.
+    """
     import subprocess
     import sys
 
-    dossier_tests = os.path.join(DOSSIER_AUTORISE, "tests")
-    if not os.path.isdir(dossier_tests):
-        return "Erreur : le dossier tests est introuvable."
-
-    commande = [sys.executable, "-m", "pytest", "tests/", "-q"]
+    if chemin is not None:
+        cible, erreur = _cible_tests_python(chemin)
+        if erreur:
+            return erreur
+        commande = [
+            sys.executable, "-m", "pytest", cible, "-q",
+            "-p", "no:cacheprovider",
+        ]
+    else:
+        dossier_tests = os.path.join(DOSSIER_AUTORISE, "tests")
+        if not os.path.isdir(dossier_tests):
+            return "Erreur : le dossier tests est introuvable."
+        commande = [sys.executable, "-m", "pytest", "tests/", "-q"]
 
     try:
         resultat = subprocess.run(
@@ -308,8 +360,13 @@ def executer_tests_python():
     sortie = ((resultat.stdout or "") + "\n" + (resultat.stderr or "")).strip()
     sortie = sortie[-12000:]
 
-    if resultat.returncode == 0:
-        return "SUCCÈS : tous les tests pytest ont réussi.\n" + sortie
+    if resultat.returncode == 0 and "no tests ran" not in sortie.lower():
+        return "SUCCÈS : les tests pytest ont réussi.\n" + sortie
+
+    if resultat.returncode == 5 or "no tests ran" in sortie.lower():
+        return (
+            "ÉCHEC : aucun test n'a été collecté ni exécuté.\n" + sortie
+        )
 
     return (
         f"ÉCHEC : pytest a retourné le code {resultat.returncode}.\n"

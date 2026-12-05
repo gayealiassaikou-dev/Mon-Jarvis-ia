@@ -2,6 +2,148 @@ import re
 import time
 
 
+# Categories d'echec d'un fournisseur. Elles servent a expliquer une panne
+# sans jamais exposer la cle utilisee pour l'appel.
+CATEGORIES_FOURNISSEUR = {
+    "cle_absente": "cle API absente",
+    "authentification": "authentification refusee",
+    "permissions": "permissions ou acces refuse",
+    "quota": "quota ou credits epuises",
+    "modele_indisponible": "modele indisponible",
+    "reseau": "reseau ou service indisponible",
+    "inconnue": "erreur inconnue",
+}
+
+
+class CleFournisseurAbsente(Exception):
+    """Une cle API n'est pas configuree pour ce fournisseur.
+
+    Le message ne contient que le nom du fournisseur et celui de la
+    variable d'environnement attendue, jamais sa valeur.
+    """
+
+    categorie = "cle_absente"
+
+    def __init__(self, fournisseur, variable):
+        self.fournisseur = fournisseur
+        self.variable = variable
+        super().__init__(
+            f"cle API absente pour {fournisseur} ({variable})"
+        )
+
+
+def classifier_erreur(erreur):
+    """Classe une erreur de fournisseur dans une categorie stable.
+
+    Ne lit que le texte de l'erreur (deja masque ou non) : aucun appel
+    reseau et aucune lecture de secret.
+    """
+    texte = str(erreur or "")
+    bas = texte.casefold()
+
+    if getattr(erreur, "categorie", None) == "cle_absente":
+        return "cle_absente"
+    if (
+        "cle api absente" in bas
+        or "clé api absente" in bas
+        or "api key missing" in bas
+        or "missing api key" in bas
+    ):
+        return "cle_absente"
+
+    # Codes HTTP classes du plus precis au plus general.
+    for code, categorie in (
+        (401, "authentification"),
+        (403, "permissions"),
+        (402, "quota"),
+        (429, "quota"),
+        (410, "modele_indisponible"),
+        (404, "modele_indisponible"),
+    ):
+        if re.search(r"\b" + str(code) + r"\b", texte):
+            return categorie
+    if re.search(r"\b5\d{2}\b", texte):
+        return "reseau"
+
+    if any(
+        indice in bas
+        for indice in (
+            "invalid api key",
+            "incorrect api key",
+            "invalid_api_key",
+            "unauthorized",
+            "unauthenticated",
+            "no auth credentials",
+            "authentication",
+            "bearer token",
+        )
+    ):
+        return "authentification"
+
+    if any(
+        indice in bas
+        for indice in ("permission", "forbidden", "acces refuse", "access denied")
+    ):
+        return "permissions"
+
+    if any(
+        indice in bas
+        for indice in (
+            "quota",
+            "credit",
+            "rate limit",
+            "too many requests",
+            "insufficient",
+            "billing",
+        )
+    ):
+        return "quota"
+
+    if "model" in bas and any(
+        indice in bas
+        for indice in (
+            "not found",
+            "not exist",
+            "retired",
+            "decommission",
+            "deprecat",
+            "unavailable",
+            "no longer",
+            "eol",
+        )
+    ):
+        return "modele_indisponible"
+
+    if (
+        type(erreur).__name__
+        in {
+            "ConnectionError",
+            "ConnectTimeout",
+            "ReadTimeout",
+            "Timeout",
+            "SSLError",
+            "ProxyError",
+        }
+        or any(
+            indice in bas
+            for indice in (
+                "connection",
+                "timeout",
+                "timed out",
+                "getaddrinfo",
+                "name resolution",
+                "ssl",
+                "network",
+                "unreachable",
+                "reseau",
+            )
+        )
+    ):
+        return "reseau"
+
+    return "inconnue"
+
+
 def masquer_secrets(texte):
     """Masque les clés API, jetons et mots de passe dans les erreurs."""
     texte = str(texte)
@@ -17,6 +159,21 @@ def masquer_secrets(texte):
         r"\1***",
         texte,
     )
+
+    # Cles passees en parametre d'URL (?key=, &api_key=...).
+    texte = re.sub(
+        r"(?i)([?&](?:key|api_key|apikey|access_token|token)=)[^&\s\"']+",
+        r"\1***",
+        texte,
+    )
+
+    # Cles reconnaissables a leur prefixe, meme sans libelle.
+    texte = re.sub(
+        r"(?i)\b(?:sk|gsk|nvapi|pplx|xai|hf)[-_][A-Za-z0-9._-]{6,}\b",
+        "***",
+        texte,
+    )
+    texte = re.sub(r"\bAIza[0-9A-Za-z_-]{10,}\b", "***", texte)
 
     return texte
 
@@ -197,17 +354,20 @@ class AIRouter:
                 return reponse
 
             except Exception as e:
-                # Echec : incrementer compteur
+                # Echec : incrementer compteur et classer la cause.
                 self._enregistrer_echec(fournisseur)
+                categorie = classifier_erreur(e)
                 erreurs.append(
-                    f"{fournisseur}: {masquer_secrets(str(e))}"
+                    f"{fournisseur} "
+                    f"[{CATEGORIES_FOURNISSEUR.get(categorie, categorie)}] : "
+                    f"{masquer_secrets(str(e))}"
                 )
 
+                # Seuls les quotas et les indisponibilites passageres
+                # justifient de bloquer le fournisseur : une cle refusee
+                # doit pouvoir etre corrigee et reessayee.
                 erreur = str(e).lower()
-                if (
-                    any(code in erreur for code in ("402", "429", "503"))
-                    or "quota" in erreur
-                ):
+                if categorie == "quota" or "503" in erreur:
                     self.bloquer_temporairement(
                         fournisseur, erreur=masquer_secrets(str(e))
                     )

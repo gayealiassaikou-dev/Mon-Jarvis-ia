@@ -174,6 +174,13 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
         self.mistral_url = mistral.get("url")
         self.mistral_model = mistral.get("model")
 
+        nvidia = self.providers.get("nvidia", {})
+        self.nvidia_key = os.getenv(
+            nvidia.get("api_key_env", "NVIDIA_API_KEY")
+        )
+        self.nvidia_url = nvidia.get("url")
+        self.nvidia_model = nvidia.get("model")
+
         self.router = AIRouter(self, persister_quotas=True)
 
     def demander(

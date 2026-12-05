@@ -16,6 +16,7 @@ OUTILS_HORS_LLM = (
     "lister_fichiers",
     "creer_dossier",
     "executer_programme_python",
+    "executer_tests_python",
     "chercher_opportunites",
 )
 
@@ -37,6 +38,66 @@ def _succes_hors_llm(entree):
         and entree.get("statut") == "succes"
         and verification.get("verifie") is True
     )
+
+
+def _outil_en_echec(entree):
+    """Vrai si un outil appele n'a pas prouve son resultat.
+
+    Un outil execute mais dont la verification est explicitement fausse
+    ou dont le statut est un echec ne peut jamais valider une sous-tache.
+    """
+    if not isinstance(entree, dict):
+        return True
+    if entree.get("execute") is False:
+        return True
+    if entree.get("statut") in (
+        "echec_execution",
+        "arguments_invalides",
+        "execution_non_autorisee",
+    ):
+        return True
+    # ``verification_echec`` couvre aussi les outils sans verificateur
+    # dedie (verifie=None) : seul un False explicite est un echec.
+    verification = entree.get("verification")
+    if isinstance(verification, dict) and verification.get("verifie") is False:
+        return True
+    return False
+
+
+def _outils_en_echec(nouveaux_outils):
+    """Vrai si au moins un outil appele est en echec reel."""
+    return any(_outil_en_echec(entree) for entree in (nouveaux_outils or []))
+
+
+def _execution_de_tests_prouvee(nouveaux_outils):
+    """Vrai si un test a reellement tourne et a ete verifie.
+
+    Conditions cumulatives obligatoires sur une meme entree d'outil :
+
+    * ``outil == "executer_tests_python"`` (jamais
+      ``executer_programme_python``, qui n'est pas une preuve de tests) ;
+    * ``execute is True`` ;
+    * ``statut == "succes"`` ;
+    * ``verification`` est un dictionnaire dont ``verifie`` vaut ``True``.
+
+    Un simple resultat du LLM ne suffit donc jamais.
+    """
+    for entree in nouveaux_outils or []:
+        if not isinstance(entree, dict):
+            continue
+        if entree.get("outil") != "executer_tests_python":
+            continue
+        if entree.get("execute") is not True:
+            continue
+        if entree.get("statut") != "succes":
+            continue
+        verification = entree.get("verification")
+        if not isinstance(verification, dict):
+            continue
+        if verification.get("verifie") is not True:
+            continue
+        return True
+    return False
 
 
 def _outils_autorises_hors_llm(agent):
@@ -107,6 +168,10 @@ def _verifier_resultat_hors_llm(nom, arguments, resultat):
     elif nom == "executer_programme_python":
         premiere = texte.splitlines()[0] if texte.splitlines() else ""
         if not (premiere.startswith("SUCCES") and "code 0" in premiere):
+            return {"verifie": False, "details": premiere[:300]}
+    elif nom == "executer_tests_python":
+        premiere = texte.splitlines()[0] if texte.splitlines() else ""
+        if not premiere.startswith("SUCCÈS"):
             return {"verifie": False, "details": premiere[:300]}
 
     return {"verifie": True, "details": f"{nom} execute et verifie."}
@@ -324,6 +389,40 @@ def _tenter_fallback_garde(jarvis, sources, agent, identifiant):
     )
 
 
+def _contexte_resultats_precedents(sous_tache, sous_taches):
+    """Transmet les resultats verifies des sous-taches precedentes.
+
+    Un rapport ne peut etre ecrit a partir des resultats reels que si ces
+    resultats sont transmis. Seules les sous-taches terminees dont le
+    resultat est non vide sont transmises, tronquees ; une affirmation
+    du LLM n'est jamais presentee comme une sortie d'outil.
+    """
+    par_id = {
+        st.get("id"): st for st in (sous_taches or [])
+        if isinstance(st, dict)
+    }
+    lignes = []
+    for dependance in sous_tache.get("dependances") or []:
+        precedent = par_id.get(dependance)
+        if not precedent or precedent.get("statut") != "terminee":
+            continue
+        resultat = str(precedent.get("resultat") or "").strip()
+        if not resultat:
+            continue
+        lignes.append(
+            f"- {precedent.get('agent')} ({dependance}) : {resultat[:1000]}"
+        )
+    if not lignes:
+        return ""
+    return (
+        "\n\nRESULTATS VERIFIES DES SOUS-TACHES PRECEDENTES "
+        "(sorties reelles d'outils, jamais des affirmations) :\n"
+        + "\n".join(lignes)
+        + "\nUtilise ces resultats reels pour ta sous-tache ; "
+        "n'invente aucune sortie et ne recopie pas une description."
+    )
+
+
 def _pretes(sous_taches, statut_map):
     pretes = []
     for st in sous_taches:
@@ -462,10 +561,13 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
 
             # 2. Sinon, pipeline LLM classique (avec conseils d'apprentissage)
             from core import learning as _learning
-            objectif_enrichi = st["objectif"]
+            objectif_enrichi = (
+                st["objectif"]
+                + _contexte_resultats_precedents(st, sous_taches)
+            )
             conseils = _learning.conseils_pour(st["objectif"])
             if conseils:
-                objectif_enrichi = st["objectif"] + conseils
+                objectif_enrichi = objectif_enrichi + conseils
                 print(f"[Apprentissage] {conseils.count(chr(10)) - 2} conseil(s) injecte(s)")
             resultats_avant = len(jarvis.ai_engine.derniers_resultats_outils)
             reponse = jarvis.traiter_commande(objectif_enrichi, retourner_reponse=True, agent_force=st["agent"])
@@ -493,6 +595,10 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
             def _norm(t):
                 return "".join(c for c in _uni.normalize("NFKD", str(t).lower()) if not _uni.combining(c))
             objectif_norm = _norm(st["objectif"])
+            # Le testeur doit prouver l'execution, pas seulement repondre.
+            exige_tests = (
+                st["agent"] == "08_testeur_ia" and "test" in objectif_norm
+            )
             # Actions concretes qui exigent OBLIGATOIREMENT un outil
             MOTS_ACTION_CONCRETE = [
                 # Fichiers
@@ -534,6 +640,8 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                 or any(sig in rep_str for sig in SIGNES_ECHEC)
                 or theorique_sans_action
                 or (demande_action and not nouveaux_outils)
+                or _outils_en_echec(nouveaux_outils)
+                or (exige_tests and not _execution_de_tests_prouvee(nouveaux_outils))
             )
             # Sauvegarde reponse originale (peut contenir du code a extraire)
             reponse_originale = reponse
@@ -579,6 +687,11 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                         or len(reponse.strip()) < 5
                         or any(sig in rep_str for sig in SIGNES_ECHEC)
                         or (demande_action and not nouveaux_outils)
+                        or _outils_en_echec(nouveaux_outils)
+                        or (
+                            exige_tests
+                            and not _execution_de_tests_prouvee(nouveaux_outils)
+                        )
                     )
                     print(f"[Retry force] outils appeles: {len(nouveaux_outils)}, echec={est_echec}")
                 except Exception as e2:
@@ -678,6 +791,11 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                                 or len(_rep3.strip()) < 5
                                 or any(sig in _rep3_str for sig in SIGNES_ECHEC)
                                 or (demande_action and not _new3)
+                                or _outils_en_echec(_new3)
+                                or (
+                                    exige_tests
+                                    and not _execution_de_tests_prouvee(_new3)
+                                )
                             )
                             if not _encore_echec:
                                 mm.mettre_a_jour_sous_tache(

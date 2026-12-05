@@ -82,6 +82,7 @@ def _refus_destructif(nom_outil, objectif, autorisation_destructive):
 # Aucun outil hors de cette liste ne peut etre appele ici.
 OUTILS_DETERMINISTES = (
     "ecrire_fichier",
+    "executer_tests_python",
     "lire_fichier",
     "supprimer_fichier",
     "creer_dossier",
@@ -122,8 +123,31 @@ def _refus_autorisation(nom_outil, agent, outils_autorises):
     }
 
 
+# Un contenu qui decrit la tache a realiser n'est pas le contenu du fichier.
+# Ex. « contenant une fonction qui calcule la moyenne » : ecrire ce texte
+# dans le fichier produit une description de tache, jamais le code attendu.
+_CONTENU_DESCRIPTION_RE = re.compile(
+    r"\b(?:une?|la|le|les|des|du)\s+"
+    r"(?:fonction|programme|script|classe|module|rapport|tests?|resultats?|"
+    r"contenu|description|tableau|liste de)\b"
+    r"|\bqui\s+(?:calcule|calculent|retourne|retournent|affiche|affichent|"
+    r"permet|permettent|doit|doivent|prend|prennent|verifie|teste|contient)\b"
+    r"|\b(?:a\s+partir|en\s+te\s+basant|selon|d'apres|inspire)\b"
+)
+
+
+def _contenu_est_une_description(contenu):
+    """Vrai si le contenu decrit la tache au lieu d'etre son contenu."""
+    return bool(_CONTENU_DESCRIPTION_RE.search(_normaliser_demande(contenu)))
+
+
 def _extraire_chemin_et_contenu(objectif):
-    """Detecte 'cree le fichier X contenant Y' -> (X, Y)."""
+    """Detecte 'cree le fichier X contenant Y' -> (X, Y).
+
+    Un contenu qui decrit la tache (ex. « une fonction qui calcule la
+    moyenne ») n'est jamais ecrit : la fonction retourne (chemin, None) et
+    la demande part au LLM, seul capable d'ecrire le vrai code.
+    """
     patterns = [
         # "creer le fichier X contenant [exactement la chaine] Y"
         r"(?:cree|créé|creer|créer|ecris|écris|ecrire|écrire|crée|cree)\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+contenant\s+(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne|texte|contenu\s+)?\s*(.+)",
@@ -143,6 +167,8 @@ def _extraire_chemin_et_contenu(objectif):
             contenu = contenu.strip('"').strip("'").strip()
             contenu = re.sub(r'^(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne)\s+', '', contenu, flags=re.IGNORECASE)
             contenu = contenu.strip('"').strip("'").strip().rstrip(".,;")
+            if _contenu_est_une_description(contenu):
+                return chemin, None
             return chemin, contenu
     return None, None
 
@@ -167,6 +193,23 @@ def _sous_espace_travail(chemin):
 def _erreur_outil(resultat):
     """Vrai si l'outil fichiers a retourne un message d'erreur texte."""
     return isinstance(resultat, str) and resultat.lstrip().startswith("Erreur")
+
+
+def _execution_tests_echouee(resultat):
+    """Vrai si pytest n'a pas prouve un succes reel."""
+    if not isinstance(resultat, str):
+        return True
+    texte = resultat.lstrip()
+    return texte.startswith(("Erreur", "ÉCHEC", "ECHEC"))
+
+
+_TEST_PY_RE = re.compile(
+    r"(?:execute|exécute|executer|exécuter|executez|exécutez|lance|lancer|"
+    r"lancez|run)\s+(?:les\s+|le\s+)?tests?\s+"
+    r"(?:du\s+fichier|de|du|dans|sur|pour)?\s*"
+    r"([^\s,;:]+\.py)",
+    re.IGNORECASE,
+)
 
 
 def _ecrire_et_relire(chemin, contenu, ecrire, lire):
@@ -217,8 +260,10 @@ def tenter(objectif, agent=None, outils_autorises=None,
         return None
 
     # 1. Creer fichier X contenant Y
+    # Un contenu qui decrit la tache n'est pas ecrit ici : il n'y a pas de
+    # contenu reel a ecrire, la demande revient au LLM.
     chemin, contenu = _extraire_chemin_et_contenu(obj)
-    if chemin:
+    if chemin and contenu is not None:
         refus = _refus_autorisation("ecrire_fichier", agent, outils_autorises)
         if refus:
             return refus
@@ -258,6 +303,36 @@ def tenter(objectif, agent=None, outils_autorises=None,
                     f"Fichier {chemin} ecrit et relu "
                     f"({len(contenu)} chars) via execution deterministe."
                 ),
+            }
+        except Exception as e:
+            return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
+
+    # 1bis. Executer les tests d'un fichier precis (pytest reel)
+    m = _TEST_PY_RE.search(obj)
+    if m:
+        chemin_tests = m.group(1).strip("'\",.;")
+        refus = _refus_autorisation(
+            "executer_tests_python", agent, outils_autorises
+        )
+        if refus:
+            return refus
+        try:
+            from core.tools import executer_tests_python
+            resultat = executer_tests_python(chemin_tests)
+            if _execution_tests_echouee(resultat):
+                return {
+                    "ok": False,
+                    "outil": "executer_tests_python",
+                    "chemin": chemin_tests,
+                    "erreur": str(resultat)[:1000],
+                    "message": str(resultat)[:1000],
+                }
+            return {
+                "ok": True,
+                "outil": "executer_tests_python",
+                "chemin": chemin_tests,
+                "resultat": str(resultat)[:2000],
+                "message": f"Tests de {chemin_tests} executes : {str(resultat)[:500]}",
             }
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}

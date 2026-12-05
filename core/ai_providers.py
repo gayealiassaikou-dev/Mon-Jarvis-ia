@@ -6,10 +6,52 @@ import time
 import requests
 
 from core.tools_schema import OUTILS_GEMINI, _convertir_outils_gemini
+from core.ai_router import CleFournisseurAbsente, masquer_secrets
 
 
 class AIProvidersMixin:
     """Methodes d'appel aux providers IA (OpenAI-compatibles + Gemini)."""
+
+    def _variable_cle(self, nom, defaut):
+        """Nom de la variable d'environnement de cle pour un fournisseur."""
+        fournisseur = (getattr(self, "providers", None) or {}).get(nom) or {}
+        return fournisseur.get("api_key_env", defaut)
+
+    def _cle_disponible(self, nom, defaut, attribut=None):
+        """Retourne (cle, variable) sans jamais journaliser la valeur.
+
+        La variable d'environnement est relue a chaque appel : une cle
+        ajoutee ou renouvelee apres le demarrage est prise en compte.
+        L'attribut de l'instance reste le repli pour les tests et les
+        configurations existantes.
+        """
+        variable = self._variable_cle(nom, defaut)
+        cle = os.getenv(variable)
+        if not cle and attribut:
+            cle = getattr(self, attribut, None)
+        return cle, variable
+
+    def diagnostic_fournisseurs(self):
+        """Etat de configuration de chaque fournisseur.
+
+        Ne retourne jamais la valeur d'une cle : uniquement le nom de la
+        variable attendue et sa presence.
+        """
+        resultat = []
+        for nom, fournisseur in (
+            getattr(self, "providers", None) or {}
+        ).items():
+            variable = fournisseur.get("api_key_env", "")
+            resultat.append({
+                "nom": nom,
+                "type": fournisseur.get("type", "inconnu"),
+                "modele": fournisseur.get("model", ""),
+                "variable_cle": variable,
+                "cle_presente": bool(variable and os.getenv(variable)),
+                "url_presente": bool(fournisseur.get("url")),
+                "modele_present": bool(fournisseur.get("model")),
+            })
+        return sorted(resultat, key=lambda entree: entree["nom"])
 
     def _post_avec_reessai_429(self, url, headers, payload, timeout):
         """POST avec patience sur les limites de debit (HTTP 429).
@@ -143,7 +185,7 @@ class AIProvidersMixin:
                     details = json.dumps(reponse.json(), ensure_ascii=False)
                 except Exception:
                     details = getattr(reponse, "text", "") or str(erreur_http)
-                details = str(details)[:1000]
+                details = masquer_secrets(str(details))[:1000]
                 raise requests.HTTPError(
                     f"HTTP {statut}: {details}",
                     response=reponse,
@@ -219,6 +261,16 @@ class AIProvidersMixin:
         raise Exception("Trop d'appels d'outils enchaines.")
 
     def _demander_groq(self, message, contexte="", historique=None, on_chunk=None):
+        variable = self._variable_cle("groq", "GROQ_API_KEY")
+        principale = os.getenv(variable) or getattr(self, "api_key", None)
+        secondaire = os.getenv("GROQ_API_KEY_1") or getattr(
+            self, "api_key_1", None
+        )
+        if not principale and not secondaire:
+            raise CleFournisseurAbsente(
+                "groq", f"{variable} ou GROQ_API_KEY_1"
+            )
+
         def appeler_avec_cle(cle):
             headers = {
                 "Authorization": f"Bearer {cle}",
@@ -236,20 +288,26 @@ class AIProvidersMixin:
                 on_chunk=on_chunk,
             )
 
+        premiere = principale or secondaire
         try:
-            return appeler_avec_cle(self.api_key)
+            return appeler_avec_cle(premiere)
         except Exception:
             if (
                 getattr(self, "action_engagee", False)
-                or not self.api_key_1
-                or self.api_key_1 == self.api_key
+                or not secondaire
+                or secondaire == premiere
             ):
                 raise
-            return appeler_avec_cle(self.api_key_1)
+            return appeler_avec_cle(secondaire)
 
     def _demander_openrouter(self, message, contexte="", historique=None, on_chunk=None):
+        cle, variable = self._cle_disponible(
+            "openrouter", "OPENROUTER_API_KEY", "openrouter_key"
+        )
+        if not cle:
+            raise CleFournisseurAbsente("openrouter", variable)
         headers = {
-            "Authorization": f"Bearer {self.openrouter_key}",
+            "Authorization": f"Bearer {cle}",
             "Content-Type": "application/json"
         }
         return self._appeler_openai_compatible(
@@ -264,8 +322,13 @@ class AIProvidersMixin:
             on_chunk=on_chunk,
         )
     def _demander_mistral(self, message, contexte="", historique=None, on_chunk=None):
+        cle, variable = self._cle_disponible(
+            "mistral", "MISTRAL_API_KEY", "mistral_key"
+        )
+        if not cle:
+            raise CleFournisseurAbsente("mistral", variable)
         headers = {
-            "Authorization": f"Bearer {self.mistral_key}",
+            "Authorization": f"Bearer {cle}",
             "Content-Type": "application/json"
         }
         return self._appeler_openai_compatible(
@@ -281,16 +344,20 @@ class AIProvidersMixin:
         )
 
     def _demander_nvidia(self, message, contexte="", historique=None, on_chunk=None):
-        fournisseur = self.providers.get("nvidia", {})
-        cle = os.getenv(fournisseur.get("api_key_env", "NVIDIA_API_KEY"))
+        fournisseur = (getattr(self, "providers", None) or {}).get("nvidia") or {}
+        cle, variable = self._cle_disponible(
+            "nvidia", "NVIDIA_API_KEY", "nvidia_key"
+        )
+        if not cle:
+            raise CleFournisseurAbsente("nvidia", variable)
         headers = {
             "Authorization": f"Bearer {cle}",
             "Content-Type": "application/json"
         }
         return self._appeler_openai_compatible(
-            fournisseur.get("url"),
+            fournisseur.get("url") or getattr(self, "nvidia_url", None),
             headers,
-            fournisseur.get("model"),
+            fournisseur.get("model") or getattr(self, "nvidia_model", None),
             message,
             contexte,
             historique,
@@ -304,6 +371,12 @@ class AIProvidersMixin:
         )
 
     def _demander_gemini(self, message, contexte="", historique=None, on_chunk=None):
+        cle, variable = self._cle_disponible(
+            "gemini", "GEMINI_API_KEY", "gemini_key"
+        )
+        if not cle:
+            raise CleFournisseurAbsente("gemini", variable)
+
         contents = []
 
         if historique:
@@ -345,7 +418,7 @@ class AIProvidersMixin:
                 try:
                     with requests.post(
                         stream_url,
-                        headers={"x-goog-api-key": self.gemini_key},
+                        headers={"x-goog-api-key": cle},
                         json=payload,
                         timeout=60,
                         stream=True,
@@ -380,7 +453,7 @@ class AIProvidersMixin:
                     # Fallback : revenir au mode classique
                     pass
 
-            reponse = requests.post(url, headers={"x-goog-api-key": self.gemini_key}, json=payload, timeout=15)
+            reponse = requests.post(url, headers={"x-goog-api-key": cle}, json=payload, timeout=15)
             reponse.raise_for_status()
             data = reponse.json()
             candidat = data["candidates"][0]["content"]
