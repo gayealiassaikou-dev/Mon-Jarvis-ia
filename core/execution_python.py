@@ -250,17 +250,17 @@ class _ChienDeGarde(threading.Thread):
         self.identite_racine = identite_racine
         self.tues = []
         self.fiabilite = "complete"
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._stop_event.is_set():
             self._passe()
-            self._stop.wait(INTERVALLE_CHIEN_DE_GARDE)
+            self._stop_event.wait(INTERVALLE_CHIEN_DE_GARDE)
         # Passe finale : nettoyage des descendants nes juste avant la sortie.
         self._passe()
 
     def arreter(self):
-        self._stop.set()
+        self._stop_event.set()
         self.join(timeout=BUDGET_PASSE_CHIEN_DE_GARDE + 1.0)
 
     def _passe(self):

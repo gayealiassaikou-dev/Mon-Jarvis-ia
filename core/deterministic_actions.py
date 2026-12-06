@@ -123,29 +123,62 @@ def _refus_autorisation(nom_outil, agent, outils_autorises):
 
 
 def _extraire_chemin_et_contenu(objectif):
-    """Detecte 'cree le fichier X contenant Y' -> (X, Y)."""
+    """Detecte 'cree le fichier X contenant/avec contenu Y' -> (X, Y).
+
+    Supporte notamment :
+    - "cree le fichier X contenant Y"
+    - "ecris le fichier X avec le contenu Y"
+    - "ecris le fichier X avec exactement ce contenu : Y"
+    Le contenu apres un ':' est conserve tel quel (y compris "puis"),
+    sauf les consignes finales du type "Ne fais rien d'autre".
+    """
+    verbe = (
+        r"(?:cree|créé|creer|créer|ecris|écris|ecrire|écrire|crée|cree)"
+    )
     patterns = [
         # "creer le fichier X contenant [exactement la chaine] Y"
-        r"(?:cree|créé|creer|créer|ecris|écris|ecrire|écrire|crée|cree)\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+contenant\s+(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne|texte|contenu\s+)?\s*(.+)",
+        rf"{verbe}\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+contenant\s+(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne|texte|contenu\s+)?\s*(.+)",
         # "... avec le contenu/texte Y"
-        r"(?:cree|créé|creer|créer|ecris|écris|ecrire|écrire|crée|cree)\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+avec\s+(?:le\s+)?(?:contenu|texte)\s+(.+)",
+        rf"{verbe}\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+avec\s+(?:le\s+)?(?:contenu|texte)\s+(.+)",
+        # "... avec [exactement ce/le] contenu : Y"
+        rf"{verbe}\s+(?:un\s+|le\s+)?fichier\s+([^\s]+)\s+avec\s+(?:exactement\s+)?(?:ce|le)?\s*contenu\s*[:：]\s*(.+)",
     ]
     for pat in patterns:
         m = re.search(pat, objectif, re.IGNORECASE)
         if m:
             chemin = m.group(1).strip("'\",.;")
             contenu = m.group(2).strip()
-            # Couper au premier " et " ou ", " ou "; " (fin de l'instruction de contenu)
-            for sep in [" et s", " et v", " et p", " et d", " puis ", ", puis", "; "]:
-                if sep in contenu.lower():
-                    contenu = contenu[:contenu.lower().index(sep)]
+            avec_colon = ":" in m.group(0) or "：" in m.group(0)
+
+            # Couper au premier " et " / " puis " / ";" seulement pour les
+            # formes sans ':' (fin d'instruction de contenu). Un contenu
+            # introduit par ':' peut legitiment contenir "puis".
+            if not avec_colon:
+                for sep in [" et s", " et v", " et p", " et d", " puis ", ", puis", "; "]:
+                    if sep in contenu.lower():
+                        contenu = contenu[:contenu.lower().index(sep)]
+                        break
+
+            # Retirer une consigne finale explicite, meme apres un ':'.
+            for phrase in (
+                "ne fais rien d'autre",
+                "ne faites rien d'autre",
+                "rien d'autre",
+            ):
+                idx = contenu.lower().find(phrase)
+                if idx != -1:
+                    contenu = contenu[:idx].strip()
+                    break
+
             # Enlever guillemets et prefixes
             contenu = contenu.strip('"').strip("'").strip()
-            contenu = re.sub(r'^(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne)\s+', '', contenu, flags=re.IGNORECASE)
+            contenu = re.sub(
+                r'^(?:exactement\s+)?(?:la\s+)?(?:chaine|chaîne)\s+',
+                '', contenu, flags=re.IGNORECASE,
+            )
             contenu = contenu.strip('"').strip("'").strip().rstrip(".,;")
             return chemin, contenu
     return None, None
-
 
 def _extraire_chemin(objectif, verbe):
     """Detecte 'verbe le fichier X' -> X."""
@@ -186,7 +219,8 @@ def tenter(objectif, agent=None, outils_autorises=None,
         if refus:
             return refus
         try:
-            from core.tools import ecrire_fichier
+            from core.tools import ecrire_fichier, creer_parent_manquant_pour_ecriture
+            creer_parent_manquant_pour_ecriture(chemin)
             resultat = ecrire_fichier(chemin, contenu)
             return {
                 "ok": True,

@@ -197,6 +197,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
 
         # Nouvelle commande utilisateur = nouvelle fenêtre de correction automatique.
         self.validation_manager.corrections_utilisees = 0
+        _execution_sous_tache = bool(getattr(self, "_execution_sous_tache", False))
         self.logger.enregistrer(f"Commande reçue : {commande}")
         suivre("Analyse de la demande", "en_cours")
 
@@ -460,7 +461,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             import re as _re_plan
             m_plan = _re_plan.match(r"^\s*(?:planifie|planifier|organise|decompose)(?:\s+et\s+(?:execute|executer|lance|lance))?\s+(.+?)(?:\s+en\s+(\d+)\s+(?:etapes?|taches?|sous-taches?))?\s*$", commande, _re_plan.IGNORECASE)
             _do_execute = bool(_re_plan.search(r"\bet\s+(?:execute|executer|lance|lance)\b", commande, _re_plan.IGNORECASE))
-            if m_plan and not agent_force:
+            if m_plan and not agent_force and not _execution_sous_tache:
                 objectif = m_plan.group(1).strip()
                 try:
                     from core.mission_manager import MissionManager as _MM
@@ -547,6 +548,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             # maitresses de l'execution (mission_runner / subtask_executor).
             if (
                 not agent_force
+                and not _execution_sous_tache
                 and self._demande_complexe_a_planifier(decision)
             ):
                 msg = self._planifier_si_demande_complexe(commande, decision)
@@ -571,7 +573,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
 
             mission_id = None
             print(f"[Agent : {agent}]")
-            if analyse.get("validation_requise"):
+            if analyse.get("validation_requise") and not _execution_sous_tache:
                 print(f"[Attention : cette action peut avoir un impact important - risques : {analyse.get('risques')}]")
                 mission = self.mission_manager.creer_mission(
                     nom=analyse.get("resume", commande),
