@@ -11,7 +11,7 @@ class TestReparationParentManquant(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.racine = self.temp.name
-        os.mkdir(os.path.join(self.racine, "projet"))
+        os.makedirs(os.path.join(self.racine, "espace_travail", "projet"))
 
         self.patch_racine = patch.object(
             outils, "DOSSIER_AUTORISE", self.racine
@@ -47,7 +47,7 @@ class TestReparationParentManquant(unittest.TestCase):
 
     def test_repare_parent_manquant_et_verifie_ecriture(self):
         arguments = {
-            "chemin": "projet/nouveau/fichier.txt",
+            "chemin": "espace_travail/projet/nouveau/fichier.txt",
             "contenu": "Samba Sarr fonctionne",
         }
 
@@ -68,7 +68,8 @@ class TestReparationParentManquant(unittest.TestCase):
         )
 
         chemin = os.path.join(
-            self.racine, "projet", "nouveau", "fichier.txt"
+            self.racine, "espace_travail", "projet", "nouveau",
+            "fichier.txt",
         )
         self.assertTrue(repare)
         self.assertTrue(os.path.isfile(chemin))

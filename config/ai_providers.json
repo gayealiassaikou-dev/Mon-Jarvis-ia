@@ -39,12 +39,11 @@
     {
       "nom": "nvidia",
       "priorite": 5,
-      "statut": "actif",
+      "statut": "desactive",
       "api_key_env": "NVIDIA_API_KEY",
       "url": "https://integrate.api.nvidia.com/v1/chat/completions",
-      "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
-      "modele_verifie_le": "2026-12-02",
-      "source_verification": "https://integrate.api.nvidia.com/v1/models",
+      "desactive_le": "2026-10-03",
+      "raison": "modele retire (EOL) : fournisseur garde desactive, aucun remplacant invente",
       "type": "openai_compatible"
     }
   ]

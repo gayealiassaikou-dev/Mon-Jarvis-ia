@@ -267,6 +267,17 @@ def tenter(objectif, agent=None, outils_autorises=None,
         refus = _refus_autorisation("ecrire_fichier", agent, outils_autorises)
         if refus:
             return refus
+        if agent:
+            from core.agent_permissions import verifier_ecriture_agent
+            refus_extension = verifier_ecriture_agent(agent, chemin)
+            if refus_extension:
+                return {
+                    "ok": False,
+                    "outil": "ecrire_fichier",
+                    "chemin": chemin,
+                    "erreur": refus_extension,
+                    "message": refus_extension,
+                }
         try:
             from core.tools import (
                 ecrire_fichier,

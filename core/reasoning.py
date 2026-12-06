@@ -111,6 +111,22 @@ _NEGATION_RE = re.compile(
     r"|\b(?:do\s+not|does\s+not|did\s+not|don['\u2019]?t|never|without|not)\s+\w+"
 )
 
+# Enonces normatifs : "Interdiction de supprimer...", "Regle : ...",
+# "consigne", "politique"... Ils citent parfois un verbe destructif sans
+# demander l'action ; ils ne doivent pas declencher l'autorisation.
+_ENONCE_REGLE_RE = re.compile(
+    r"\b(?:regle|regles|consigne|consignes|politique|interdiction|"
+    r"interdictions|interdit|interdite|interdits|defense|jamais|"
+    r"proscription)\b"
+)
+
+# Un vrai ordre de suppression reste un ordre, meme s'il cite une regle :
+# "Regle : supprime le fichier temporaire" doit toujours demander validation.
+_ORDRE_IMPERATIF_RE = re.compile(
+    r"(?:^|[:;.!?]\s*)(?:supprime|supprimez|supprime-le|efface|effacez|"
+    r"purge|purgez|vide|videz|supprimer|effacer|reinitialise|reinitialiser)\b"
+)
+
 # Actions externes ou structurantes a risque moyen.
 # "publie un article" n'est pas un deploiement : seules les mises en
 # production et les operations de depot sont retenues.
@@ -588,12 +604,19 @@ def analyser(demande, historique=None):
     objectifs = _extraire_objectifs(texte)
 
     nb_actions = len(_VERBES_ACTION_RE.findall(normalise))
-    destructif = bool(_DESTRUCTIF_RE.search(_sans_negations(texte)))
+    sans_negations = _sans_negations(texte)
+    destructif = bool(_DESTRUCTIF_RE.search(sans_negations))
+    # Un enonce de regle cite le verbe sans demander l'action :
+    # "Interdiction de supprimer des fichiers" n'est pas une suppression.
+    if _ENONCE_REGLE_RE.search(normalise) and not _ORDRE_IMPERATIF_RE.search(
+        normalise
+    ):
+        destructif = False
     # Une negation neutralise l'action : "ne supprime pas" ou "sans
     # supprimer" ne doivent jamais etre lus comme une suppression.
     negation_destructive = bool(
         _DESTRUCTIF_RE.search(normalise)
-        and not _DESTRUCTIF_RE.search(_sans_negations(texte))
+        and not _DESTRUCTIF_RE.search(sans_negations)
     )
     risque_externe = bool(_RISQUE_EXTERNE_RE.search(normalise))
     secret = bool(_SECRET_RE.search(normalise))

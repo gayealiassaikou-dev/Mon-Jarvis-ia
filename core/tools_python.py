@@ -373,6 +373,117 @@ def executer_tests_python(chemin=None):
         + sortie
     )
 
+DELAI_MAX_TESTS_NODE_SECONDES = 30
+
+
+def _sous_dossier(reel, dossier):
+    dossier_reel = os.path.realpath(dossier)
+    try:
+        return os.path.commonpath([reel, dossier_reel]) == dossier_reel
+    except ValueError:
+        return False
+
+
+def _dossier_tests_node(chemin):
+    """Valide un dossier de tests Node sous tests/ ou espace_travail/."""
+    if not isinstance(chemin, str) or not chemin.strip():
+        return None, "Erreur : chemin du projet Node absent."
+
+    racine = os.path.realpath(DOSSIER_AUTORISE)
+    reel = os.path.realpath(
+        os.path.abspath(os.path.join(DOSSIER_AUTORISE, chemin.strip()))
+    )
+
+    if not any(
+        _sous_dossier(reel, os.path.join(racine, dossier))
+        for dossier in ("tests", "espace_travail")
+    ):
+        return None, (
+            "Erreur : les tests Node doivent se trouver sous tests/ "
+            "ou espace_travail/."
+        )
+
+    if _fichier_protege(reel):
+        return None, "Erreur : acces refuse, fichier ou dossier protege."
+
+    if not os.path.isdir(reel):
+        return None, "Erreur : dossier de tests Node introuvable."
+
+    return reel, None
+
+
+def _fichiers_tests_node(dossier):
+    """Fichiers de test Node d'un dossier (tests/*.js, *.test.js, *.spec.js)."""
+    fichiers = []
+
+    for parcours, sous_dossiers, noms in os.walk(dossier):
+        sous_dossiers[:] = [
+            nom for nom in sous_dossiers
+            if nom not in ("node_modules", ".git", "__pycache__")
+        ]
+        for nom in noms:
+            if not nom.endswith(".js"):
+                continue
+            chemin = os.path.join(parcours, nom)
+            relatif = os.path.relpath(chemin, dossier)
+            dans_tests = (os.sep + "tests" + os.sep) in (os.sep + relatif)
+            if dans_tests or nom.endswith((".test.js", "_test.js", ".spec.js")):
+                fichiers.append(chemin)
+
+    return sorted(fichiers)
+
+
+def executer_tests_node(chemin=None):
+    """Execute les tests Node (node --test) et renvoie le code de sortie.
+
+    ``chemin`` designe un dossier de projet sous ``tests/`` ou
+    ``espace_travail/``. Les fichiers sont executes directement par Node
+    (aucune dependance a npm). Un dossier sans test est un echec.
+    """
+    import subprocess
+
+    if chemin is None or not str(chemin).strip():
+        chemin = os.path.join("espace_travail", "mini_projet_calculatrice")
+
+    dossier, erreur = _dossier_tests_node(chemin)
+    if erreur:
+        return erreur
+
+    fichiers = _fichiers_tests_node(dossier)
+    if not fichiers:
+        return "ECHEC : aucun test Node trouve (exit_code=1)."
+
+    commande = ["node", "--test"] + fichiers
+
+    try:
+        resultat = subprocess.run(
+            commande,
+            cwd=dossier,
+            capture_output=True,
+            text=True,
+            timeout=DELAI_MAX_TESTS_NODE_SECONDES,
+            check=False,
+        )
+    except FileNotFoundError:
+        return "Erreur : node est introuvable sur cette machine (exit_code=127)."
+    except subprocess.TimeoutExpired:
+        return (
+            "ECHEC : delai maximal de "
+            f"{DELAI_MAX_TESTS_NODE_SECONDES} secondes depasse (exit_code=124)."
+        )
+    except OSError as exc:
+        return f"Erreur lors du lancement de node --test : {exc} (exit_code=1)."
+
+    sortie = ((resultat.stdout or "") + "\n" + (resultat.stderr or "")).strip()
+    sortie = sortie[-12000:]
+    code = resultat.returncode
+
+    if code == 0:
+        return f"SUCCES : tests Node reussis (exit_code=0).\n" + sortie
+
+    return f"ECHEC : node --test a retourne le code {code} (exit_code={code}).\n" + sortie
+
+
 def executer_programme_python(chemin):
     """Lance un programme Python depuis l'espace de travail."""
     from core.execution_python import executer_programme_python as executer

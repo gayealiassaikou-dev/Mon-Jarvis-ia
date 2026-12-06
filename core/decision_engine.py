@@ -99,6 +99,7 @@ class DecisionEngine(DecisionCoreMixin, DecisionLocalMixin):
         "diagnostiquer_code_python": "01_developpeur",
         "corriger_code_python": "01_developpeur",
         "executer_tests_python": "08_testeur_ia",
+        "executer_tests_node": "08_testeur_ia",
     "executer_programme_python": "01_developpeur",
         "ecrire_fichier": "01_developpeur",
         "supprimer_fichier": "01_developpeur",
@@ -179,7 +180,18 @@ class DecisionEngine(DecisionCoreMixin, DecisionLocalMixin):
             f"{raison}"
         )
 
-        return {
+        texte = (
+            "Je ne peux pas executer cette demande de facon fiable : "
+            + str(raison or "decision non verifiable")
+            + ". Aucune action n'a ete lancee."
+        )
+
+        # Contrat de repli : une decision JSON valide, jamais du texte brut.
+        # Les cles historiques (agent, analyse, outils_suggeres) restent
+        # presentes pour les appelants existants.
+        decision = {
+            "action": "repondre_texte",
+            "args": {"texte": texte},
             "agent": "00_directeur_ia",
             "complexite": "simple",
             "analyse": {
@@ -192,6 +204,10 @@ class DecisionEngine(DecisionCoreMixin, DecisionLocalMixin):
             "decision_securisee": True,
             "raison_decision": raison,
         }
+
+        # Garantit que le repli reste serialisable en JSON.
+        json.dumps(decision, ensure_ascii=False, default=str)
+        return decision
 
     def _verifier_coherence_agent_outils(self, agent, outils):
         """

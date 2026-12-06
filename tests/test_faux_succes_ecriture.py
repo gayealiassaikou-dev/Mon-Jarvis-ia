@@ -44,7 +44,11 @@ def test_ecriture_dossier_parent_absent_hors_espace_travail_refusee():
     )
 
     assert r and r["ok"] is False, f"Faux succes: {r!r}"
-    assert "dossier parent" in r["message"].lower(), r["message"]
+    # Refus attendu : parent absent hors espace_travail/ (whitelist).
+    assert (
+        "dossier parent" in r["message"].lower()
+        or "espace_travail" in r["message"].lower()
+    ), r["message"]
     assert not os.path.exists(chemin)
     assert not os.path.isdir("hors_espace")
 

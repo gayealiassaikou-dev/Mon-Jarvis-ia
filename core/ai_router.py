@@ -15,6 +15,12 @@ CATEGORIES_FOURNISSEUR = {
 }
 
 
+# Circuit breaker : deux echecs consecutifs mettent le fournisseur de cote
+# pendant cinq minutes, puis il redevient candidat (aucun blocage permanent).
+SEUIL_ECHECS_CONSECUTIFS = 2
+FENETRE_BLOCAGE_SECONDES = 300
+
+
 class CleFournisseurAbsente(Exception):
     """Une cle API n'est pas configuree pour ce fournisseur.
 
@@ -187,7 +193,13 @@ class AIRouter:
     def __init__(self, ai_engine, persister_quotas=False):
         self.ai_engine = ai_engine
         self.persister_quotas = persister_quotas
-        configuration = getattr(ai_engine, "providers", {})
+        configuration = {
+            nom: valeurs
+            for nom, valeurs in (getattr(ai_engine, "providers", {}) or {}).items()
+            # Un fournisseur marque desactive n'est jamais appele
+            # (ex. nvidia, modele retire).
+            if str(valeurs.get("statut", "")).casefold() != "desactive"
+        }
         self.fournisseurs = sorted(
             configuration,
             key=lambda nom: (
@@ -238,8 +250,18 @@ class AIRouter:
         self.echecs_consecutifs[fournisseur] = 0
 
     def _enregistrer_echec(self, fournisseur):
-        """Incremente les echecs consecutifs."""
-        self.echecs_consecutifs[fournisseur] = self.echecs_consecutifs.get(fournisseur, 0) + 1
+        """Compte l'echec et ouvre une fenetre de 5 minutes apres 2 echecs."""
+        echecs = self.echecs_consecutifs.get(fournisseur, 0) + 1
+        self.echecs_consecutifs[fournisseur] = echecs
+
+        if echecs >= SEUIL_ECHECS_CONSECUTIFS:
+            self.bloquer_temporairement(
+                fournisseur,
+                secondes=FENETRE_BLOCAGE_SECONDES,
+                erreur=f"{echecs} echecs consecutifs",
+            )
+            # La fenetre expire : le prochain essai repart d'un compteur nul.
+            self.echecs_consecutifs[fournisseur] = 0
 
     def _latence_moyenne(self, fournisseur):
         """Latence moyenne (None si jamais appele)."""
@@ -268,20 +290,15 @@ class AIRouter:
 
         erreurs = []
 
-        # Court-circuit : si 2 providers consecutifs ont echoue 3+ fois,
-        # on les skip pour aller plus vite au provider sain
+        # Circuit breaker : les fournisseurs en echec sont ecartes par
+        # disponible() pendant FENETRE_BLOCAGE_SECONDES, puis retentes.
         ordre = self._fournisseurs_ordonnes()
-        echecs_rapides = 0
 
         for fournisseur in ordre:
 
             if not self.disponible(fournisseur):
-                continue
-
-            # Skip si ce provider a 3+ echecs consecutifs ET on a deja 2 skips
-            if self.echecs_consecutifs.get(fournisseur, 0) >= 3 and echecs_rapides < 2:
-                echecs_rapides += 1
-                erreurs.append(f"{fournisseur}: skip (3+ echecs consecutifs)")
+                # En pause (fenetre de 5 min) : aucun essai, et le message
+                # final garde sa formulation historique.
                 continue
 
             try:
