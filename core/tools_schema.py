@@ -538,6 +538,33 @@ OUTILS.append({
     }
 })
 FONCTIONS_DISPONIBLES["lire_page_web"] = lire_page_web
+
+from core.tools_python import executer_tests_node
+OUTILS.append({
+    "type": "function",
+    "function": {
+        "name": "executer_tests_node",
+        "description": (
+            "Execute les tests Node (node --test) d'un projet sous "
+            "espace_travail/ ou tests/ et renvoie le code de sortie. "
+            "Un dossier sans test est un echec, jamais un succes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "chemin": {
+                    "type": "string",
+                    "description": (
+                        "Dossier du projet Node, par exemple "
+                        "espace_travail/mini_projet_calculatrice"
+                    ),
+                }
+            },
+            "required": ["chemin"],
+        },
+    },
+})
+FONCTIONS_DISPONIBLES["executer_tests_node"] = executer_tests_node
 OUTILS.extend(SCHEMAS_TELEPHONE)
 FONCTIONS_DISPONIBLES.update(FONCTIONS_TELEPHONE)
 

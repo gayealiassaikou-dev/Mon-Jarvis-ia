@@ -198,7 +198,7 @@ def test_message_final_distingue_les_categories_et_masque_les_cles():
     assert "SECRET123456789" not in message
 
 
-def test_modele_nvidia_configure_est_un_modele_actuel():
+def test_nvidia_reste_desactive_sans_modele():
     with open(
         os.path.join(RACINE, "config", "ai_providers.json"), encoding="utf-8"
     ) as fichier:
@@ -207,10 +207,10 @@ def test_modele_nvidia_configure_est_un_modele_actuel():
     nvidia = next(
         p for p in config["providers"] if p["nom"] == "nvidia"
     )
-    # Modele retire : HTTP 410 constate le 03/10/2026.
-    assert nvidia["model"] != "nvidia/nemotron-3-super-120b-a12b"
-    assert nvidia["model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
-    assert nvidia.get("modele_verifie_le")
+    # Modele retire (HTTP 410 constate le 03/10/2026) : le fournisseur
+    # reste desactive et aucun remplacant n'est invente.
+    assert nvidia["statut"] == "desactive"
+    assert "model" not in nvidia
     assert nvidia["api_key_env"] == "NVIDIA_API_KEY"
 
 

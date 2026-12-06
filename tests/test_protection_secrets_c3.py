@@ -47,6 +47,8 @@ class TestProtectionSecretsC3(unittest.TestCase):
             self.ecrire(chemin, MARQUEUR)
         self.ecrire(".env.example", "JARVIS_WEB_PASSWORD=\n")
         self.ecrire("projet/lisible.txt", "CONTENU_PUBLIC")
+        # Seul espace_travail/ est modifiable : il doit exister.
+        os.makedirs(os.path.join(self.racine, "espace_travail"), exist_ok=True)
 
     def ecrire(self, chemin, contenu):
         complet = os.path.join(self.racine, chemin)
@@ -221,12 +223,15 @@ class TestProtectionSecretsC3(unittest.TestCase):
             tools_fichiers.lire_fichier("projet/lisible.txt"),
             "CONTENU_PUBLIC",
         )
+        # Un fichier ordinaire reste modifiable, mais uniquement dans
+        # espace_travail/ (whitelist d'ecriture).
         resultat = tools_fichiers.ecrire_fichier(
-            "projet/lisible.txt", "CONTENU_MODIFIE"
+            "espace_travail/lisible.txt", "CONTENU_MODIFIE"
         )
         self.assertNotIn("Erreur", resultat)
         self.assertEqual(
-            self.lire_direct("projet/lisible.txt"), "CONTENU_MODIFIE"
+            self.lire_direct("espace_travail/lisible.txt"),
+            "CONTENU_MODIFIE",
         )
 
     # ------------------------------------------------------------------

@@ -41,6 +41,6 @@ from core.tools_projets import (  # noqa: F401
 from core.tools_python import (  # noqa: F401
     analyser_erreur_python, diagnostiquer_code_python,
     _cible_python_espace_travail, corriger_code_python,
-    reparer_syntaxe_python, executer_tests_python,
+    reparer_syntaxe_python, executer_tests_python, executer_tests_node,
     executer_programme_python,
 )

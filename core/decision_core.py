@@ -192,6 +192,16 @@ class DecisionCoreMixin:
                 )
 
             reponse_nettoyee = self._nettoyer_json(reponse)
+
+            # Panne totale des fournisseurs : ce n'est pas une decision JSON.
+            # On ne la parse pas et aucun autre agent n'est relance.
+            if reponse_nettoyee.startswith("Toutes les IA sont indisponibles"):
+                return self._decision_securisee(
+                    demande,
+                    "Toutes les IA sont indisponibles : aucune relance, "
+                    "aucune action",
+                )
+
             try:
                 data = json.loads(reponse_nettoyee)
             except json.JSONDecodeError:

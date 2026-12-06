@@ -726,6 +726,35 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
             self._enregistrer_resultat_outil(entree)
             return resultat
 
+        # -----------------------------------------------------
+        # Protection par extension : chaque agent n'ecrit que son domaine
+        # (designer = CSS, developpeur = code, documentation = markdown,
+        # memoire = notes/donnees, jamais de code).
+        if nom_fonction == "ecrire_fichier" and isinstance(arguments, dict):
+            from core.agent_permissions import verifier_ecriture_agent
+
+            refus_extension = verifier_ecriture_agent(
+                getattr(self, "agent_courant", None),
+                arguments.get("chemin"),
+            )
+            if refus_extension:
+                entree = self._normaliser_resultat_outil(
+                    nom_fonction,
+                    arguments,
+                    refus_extension,
+                    disponible=True,
+                    autorise=False,
+                    arguments_valides=False,
+                    execute=False,
+                    verification={
+                        "verifie": False,
+                        "details": refus_extension,
+                    },
+                    statut="extension_non_autorisee",
+                )
+                self._enregistrer_resultat_outil(entree)
+                return refus_extension
+
         # Etat 3 : validation des arguments
         # -----------------------------------------------------
         arguments_valides, erreur_arguments = self._valider_arguments_outil(

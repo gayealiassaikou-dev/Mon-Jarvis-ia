@@ -10,6 +10,29 @@ import stat
 
 DOSSIER_AUTORISE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
+# Ecriture des outils/agents : strictement l'espace de travail.
+# Le reste du depot (core/, agents/, interface/, config/, .env...) reste
+# lisible mais n'est jamais modifiable par ecrire_fichier.
+def dossier_ecriture():
+    """Dossier d'ecriture autorise (calcule a l'appel, pas a l'import).
+
+    Les tests isolent ``DOSSIER_AUTORISE`` vers un sandbox temporaire ;
+    le dossier d'ecriture doit donc suivre cette valeur.
+    """
+    return os.path.realpath(os.path.join(DOSSIER_AUTORISE, "espace_travail"))
+
+
+def _ecriture_autorisee(chemin):
+    """Vrai uniquement pour un chemin reel sous espace_travail/."""
+    if not chemin:
+        return False
+    try:
+        dossier = dossier_ecriture()
+        reel = os.path.realpath(os.fspath(chemin))
+        return os.path.commonpath([reel, dossier]) == dossier
+    except (TypeError, ValueError):
+        return False
+
 
 def _chemin_autorise(chemin_complet):
     chemin_reel = os.path.realpath(chemin_complet)
@@ -340,6 +363,8 @@ def creer_parent_manquant_pour_ecriture(chemin):
     )
     if not _chemin_autorise(chemin_complet):
         return False
+    if not _ecriture_autorisee(chemin_complet):
+        return False
 
     chemin_reel = os.path.realpath(chemin_complet)
     if not _chemin_autorise(chemin_reel):
@@ -450,6 +475,12 @@ def ecrire_fichier(chemin, contenu):
         return "Erreur : accès refusé en dehors du projet."
     if refus == "protege":
         return f"Erreur : {chemin} est un fichier protege, modification refusee."
+
+    if not _ecriture_autorisee(chemin_complet):
+        return (
+            "Erreur : ecriture refusee hors de espace_travail/ "
+            f"({chemin})."
+        )
 
     chemin_reel = os.path.realpath(chemin_complet)
     dossier_parent = os.path.dirname(chemin_reel)

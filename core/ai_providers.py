@@ -350,6 +350,14 @@ class AIProvidersMixin:
         )
         if not cle:
             raise CleFournisseurAbsente("nvidia", variable)
+        modele = fournisseur.get("model") or getattr(self, "nvidia_model", None)
+        if not modele:
+            # Fournisseur desactive : aucun modele configure, donc aucun
+            # appel reseau (le routeur l'ecarte deja).
+            raise Exception(
+                "fournisseur nvidia desactive : aucun modele configure"
+            )
+
         headers = {
             "Authorization": f"Bearer {cle}",
             "Content-Type": "application/json"
@@ -357,7 +365,7 @@ class AIProvidersMixin:
         return self._appeler_openai_compatible(
             fournisseur.get("url") or getattr(self, "nvidia_url", None),
             headers,
-            fournisseur.get("model") or getattr(self, "nvidia_model", None),
+            modele,
             message,
             contexte,
             historique,

@@ -37,12 +37,27 @@ class TestParentManquant(unittest.TestCase):
         self.temp.cleanup()
 
     def test_cree_un_seul_parent_manquant(self):
+        # Depuis la whitelist d'ecriture, seuls les chemins sous
+        # espace_travail/ peuvent recevoir un parent manquant.
+        os.mkdir(os.path.join(self.racine, "espace_travail"))
+        os.mkdir(os.path.join(self.racine, "espace_travail", "projet"))
+        resultat = tools.creer_parent_manquant_pour_ecriture(
+            "espace_travail/projet/nouveau/fichier.txt"
+        )
+        self.assertTrue(resultat)
+        self.assertTrue(os.path.isdir(
+            os.path.join(
+                self.racine, "espace_travail", "projet", "nouveau"
+            )
+        ))
+
+    def test_refuse_un_parent_hors_espace_travail(self):
         os.mkdir(os.path.join(self.racine, "projet"))
         resultat = tools.creer_parent_manquant_pour_ecriture(
             "projet/nouveau/fichier.txt"
         )
-        self.assertTrue(resultat)
-        self.assertTrue(os.path.isdir(
+        self.assertFalse(resultat)
+        self.assertFalse(os.path.isdir(
             os.path.join(self.racine, "projet", "nouveau")
         ))
 
