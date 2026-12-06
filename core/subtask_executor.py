@@ -458,6 +458,8 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
             return {"erreur": f"planner exception: {type(e).__name__}: {e}"}
 
     jarvis = Jarvis()
+    # Le runner d'une sous-tache ne doit jamais creer de mission supplementaire.
+    jarvis._execution_sous_tache = True
     etapes = 0
 
     # Reinitialiser le budget de cette mission

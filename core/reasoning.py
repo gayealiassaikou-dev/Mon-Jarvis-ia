@@ -104,9 +104,9 @@ _NEGATION_RE = re.compile(
     # pas le verbe destructif, la negation porte sur toute la proposition.
     r"\bne\s+(?:fais|fait|faites|faire)\s+(?:pas|jamais)\b[^.;!?]*"
     r"|\b(?:do|does|did)\s+not\s+(?:do|make)\b[^.;!?]*"
-    r"|\bne\s+\w+\s+(?:pas|jamais)\b"
+    r"|\bne\s+\w+\s+(?:pas|jamais|rien)\b"
     r"|\bn['\u2019]\s*\w+\s+(?:pas|jamais)\b"
-    r"|\bne\s+(?:pas|jamais)\s+\w+"
+    r"|\bne\s+(?:pas|jamais|rien)\s+\w+"
     r"|\b(?:pas|jamais|aucun|aucune|sans)\s+\w+"
     r"|\b(?:do\s+not|does\s+not|did\s+not|don['\u2019]?t|never|without|not)\s+\w+"
 )
@@ -322,6 +322,18 @@ def _extraire_objectifs(texte):
     brut = str(texte or "").strip()
     if not brut:
         return []
+
+    # Une demande d'ecriture d'un seul fichier avec son contenu est un seul
+    # objectif, meme si "puis" apparait a l'interieur du contenu.
+    normalise = _normaliser(brut)
+    if (
+        re.search(r"\b(?:cree|creer|crée|ecris|ecrire|ecrit)\b", normalise)
+        and re.search(r"\b(?:fichier|contenu|contenant|avec)\b", normalise)
+        and len(re.findall(r"[\w./-]+\.[a-z]{1,5}", brut)) <= 1
+        and re.search(r"\bcontenu\b", normalise)
+    ):
+        objectif = _nettoyer_objectif(brut)
+        return [objectif] if objectif else []
 
     # Listes numerotees : "1) ... 2) ..."
     numerotees = re.split(r"(?:^|\s)\d[\).\-]\s+", brut)
@@ -603,8 +615,8 @@ def analyser(demande, historique=None):
     type_demande = _type_demande(texte)
     objectifs = _extraire_objectifs(texte)
 
-    nb_actions = len(_VERBES_ACTION_RE.findall(normalise))
     sans_negations = _sans_negations(texte)
+    nb_actions = len(_VERBES_ACTION_RE.findall(sans_negations))
     destructif = bool(_DESTRUCTIF_RE.search(sans_negations))
     # Un enonce de regle cite le verbe sans demander l'action :
     # "Interdiction de supprimer des fichiers" n'est pas une suppression.
@@ -612,6 +624,7 @@ def analyser(demande, historique=None):
         normalise
     ):
         destructif = False
+
     # Une negation neutralise l'action : "ne supprime pas" ou "sans
     # supprimer" ne doivent jamais etre lus comme une suppression.
     negation_destructive = bool(
