@@ -394,7 +394,7 @@ def tenter(objectif, agent=None, outils_autorises=None,
                 "outil": "lire_fichier",
                 "chemin": chemin,
                 "resultat": str(resultat)[:500],
-                "message": f"Contenu de {chemin} : {str(resultat)[:300]}",
+                "message": f"Contenu de {chemin} : {str(resultat)[:8000]}" + (" [... suite tronquee]" if len(str(resultat)) > 8000 else ""),
             }
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
