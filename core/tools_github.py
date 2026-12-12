@@ -1,6 +1,8 @@
 """Outils GitHub - API REST GitHub."""
+import base64
 import os
 import json
+import re
 import requests
 
 from dotenv import load_dotenv
