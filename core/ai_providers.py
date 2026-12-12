@@ -262,10 +262,8 @@ class AIProvidersMixin:
 
     def _demander_groq(self, message, contexte="", historique=None, on_chunk=None):
         variable = self._variable_cle("groq", "GROQ_API_KEY")
-        principale = os.getenv(variable) or getattr(self, "api_key", None)
-        secondaire = os.getenv("GROQ_API_KEY_1") or getattr(
-            self, "api_key_1", None
-        )
+        principale = getattr(self, "api_key", None) or os.getenv(variable)
+        secondaire = getattr(self, "api_key_1", None) or os.getenv("GROQ_API_KEY_1")
         if not principale and not secondaire:
             raise CleFournisseurAbsente(
                 "groq", f"{variable} ou GROQ_API_KEY_1"
