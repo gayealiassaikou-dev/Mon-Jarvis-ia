@@ -20,7 +20,8 @@ OPS = {
 EXCLUS = re.compile(
     r"\b(ouvre|ouvert|ferme|ferment|rdv|rendez|reveil|alarme|rappel|avant|apres|"
     r"demain|hier|match|cours|train|vol|bus|garage|magasin|banque|programme|"
-    r"naissance|limite|sortie|expiration)\b|\ba quelle heure\b"
+    r"naissance|limite|sortie|expiration|fuseau|tokyo|paris|londres|dubai|"
+    r"utc|gmt|decalage)\b|\ba quelle heure\b|\bnew york\b"
 )
 
 
@@ -34,6 +35,57 @@ def _normaliser(texte):
     t = re.sub(r"\b(s'il (te|vous) plait|svp|stp|sam sarr|samba sarr|sambassar|jarvis)\b", " ", t)
     t = re.sub(r"""[?!;:«»"“”]+""", " ", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+# Garde-fou de pertinence : le cerveau local ne repond que si sa reponse
+# partage assez de mots avec la question. Sinon il renvoie None et la
+# question part a l'IA (mieux vaut ne pas repondre que repondre a cote).
+MOTS_SANS_SENS = {
+    "a", "ai", "as", "au", "aux", "avec", "ce", "ces", "cet",
+    "cette", "connais", "dans", "de", "des", "dis", "donne", "du",
+    "elle", "en", "es", "est", "et", "etes", "etre", "fais", "faites",
+    "il", "j", "je", "la", "le", "les", "leur", "leurs", "ma", "mais",
+    "me", "mes", "moi", "mon", "ne", "nos", "notre", "nous", "on",
+    "ont", "ou", "par", "pas", "peut", "peux", "plus", "pour", "qu",
+    "que", "quel", "quelle", "quelles", "quels", "qui", "quoi", "sa",
+    "se", "ses", "son", "sont", "sur", "ta", "te", "tes", "toi", "ton",
+    "tous", "tout", "toute", "toutes", "tu", "un", "une", "vos",
+    "votre", "vous", "y",
+}
+
+
+def _mots_utiles(texte):
+    """Retourne les mots porteurs de sens d'une demande."""
+    if not isinstance(texte, str):
+        return []
+    mots = []
+    for mot in re.findall(r"[a-z0-9']+", _normaliser(texte)):
+        if mot in MOTS_SANS_SENS or len(mot) < 3:
+            continue
+        if mot not in mots:
+            mots.append(mot)
+    return mots
+
+
+def reponse_pertinente(commande, reponse, seuil=0.4):
+    """Vrai si la reponse locale parle bien du sujet de la demande.
+
+    Une demande de moins de deux mots utiles n'est pas jugee : le
+    comportement existant est conserve.
+    """
+    if not isinstance(reponse, str) or not reponse.strip():
+        return False
+
+    mots = _mots_utiles(commande)
+    if len(mots) < 2:
+        return True
+
+    cible = _normaliser(reponse)
+    presents = sum(
+        1 for mot in mots
+        if re.search(r"\b" + re.escape(mot), cible)
+    )
+    return presents >= 1 and presents / len(mots) >= seuil
 
 
 def interpreter_argot(texte):
@@ -207,6 +259,17 @@ ACTION_BUSINESS = re.compile(
 
 COMMANDE_GIT = re.compile(r"\bgit\b", re.IGNORECASE)
 
+# Une demande sur les agents doit viser les agents de Sam Sarr. Sans cela,
+# « combien d'agents pathogenes » ne doit pas lister les fiches locales.
+DEMANDE_AGENTS = re.compile(
+    r"\b(?:liste|listes|donne|montre|affiche|presente)\b[^.]*\bagents?\b"
+    r"|\b(?:tes|vos|ton)\s+(?:agents?|equipes?|specialistes?)\b"
+    r"|\b(?:quels?|quelles?|combien)\b[^.]*\bagents?\b[^.]*"
+    r"\b(?:as[- ]tu|tu as|y a t il|existe|compose)\b"
+    r"|\bagents? (?:de|du) (?:jarvis|sam sarr)\b"
+    r"|\bequipe (?:d agents|d agents ia|d ia)\b"
+)
+
 
 class LocalBrain:
     """Répond sans IA. Retourne None si aucune règle ne correspond."""
@@ -230,12 +293,10 @@ class LocalBrain:
     def _repondre_liste_agents(self, commande):
         """Liste les agents déclarés dans les fiches locales."""
         demande = _normaliser(commande)
-        mots_agents = ("agent", "agents", "equipe", "specialistes", "specialises")
-        mots_liste = ("liste", "tous", "toutes", "quels", "quelles", "combien")
 
-        if not any(mot in demande for mot in mots_agents):
-            return None
-        if not any(mot in demande for mot in mots_liste):
+        # Seule une demande claire sur ses propres agents declenche la
+        # liste : le reste part a l'IA.
+        if not DEMANDE_AGENTS.search(demande):
             return None
 
         racine = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -313,6 +374,18 @@ class LocalBrain:
                 "quels sont tes agents",
             )
         )
+        # Le cerveau local ne parle que de Sam Sarr lui-meme. Une question
+        # generale (la memoire en psychologie, l'architecture d'un batiment)
+        # doit aller a l'IA, pas aux fiches locales.
+        auto_reference = re.search(
+            r"\b(tu|toi|ton|ta|tes|te|vos|votre|vous|jarvis|sam sarr|sambassar|"
+            r"sarr|assistant)\b",
+            demande,
+        )
+        regles_securite = "securite" in demande and "regle" in demande
+        if not (auto_reference or demande_documentaire or regles_securite):
+            return None
+
         outils_ou_capacites = re.search(
             r"\b(outil|outils|capacite|capacites|fonctionnalite|"
             r"fonctionnalites|telephone|permissions?)\b",
@@ -669,15 +742,23 @@ class LocalBrain:
         """Lit les projets et les tâches locales sans appeler une IA."""
         demande = _normaliser(texte)
 
-        mots_taches = ("tache", "taches", "faire", "dois faire")
-        demande_taches = (
-            any(mot in demande for mot in mots_taches)
-            or "a faire" in demande
-        )
+        demande_taches = bool(re.search(r"\btaches?\b", demande))
+        if not demande_taches and re.search(
+            r"\b(?:dois|doit|devrais|peux)(?:[- ]je)?\b[^.]*\b(?:faire|bosser)\b"
+            r"|\breste a faire\b|\bqu'est ce que j'ai a faire\b|\ba faire\b",
+            demande,
+        ):
+            # « que dois-je faire pour apprendre le piano ? » n'est pas une
+            # demande sur les taches enregistrees : un ancrage local est requis.
+            demande_taches = bool(re.search(
+                r"\baujourd ?hui\b|\bmaintenant\b|\bce matin\b|\bce soir\b"
+                r"|\breste\b|\bpriorit|\ben ce moment\b|\bmes taches\b",
+                demande,
+            ))
         mots_liste = ("quels sont", "quelles sont", "liste", "donne",
                       "montre", "affiche", "tous", "toutes")
         demande_projets = (
-            "projet" in demande
+            re.search(r"\bprojets?\b", demande) is not None
             and any(mot in demande for mot in mots_liste)
         )
 
@@ -861,6 +942,9 @@ class LocalBrain:
 
         reponse_connaissances = self._repondre_connaissances(commande)
         if reponse_connaissances is not None:
+            if not reponse_pertinente(commande, reponse_connaissances):
+                # Reponse locale hors sujet : la question part a l'IA.
+                return None
             return reponse_connaissances
 
         return None
