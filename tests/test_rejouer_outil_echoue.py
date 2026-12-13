@@ -10,6 +10,7 @@ class TestRejouerOutilEchoue(unittest.TestCase):
             "outil": "outil_test",
             "arguments": {"fichier": "exemple.py"},
             "statut": "verification_echec",
+            "execute": True,
             "verification": {"verifie": False},
         }]
         moteur.outils_autorises = ["autorisation_precedente"]
@@ -23,6 +24,7 @@ class TestRejouerOutilEchoue(unittest.TestCase):
                 "outil": outil,
                 "arguments": arguments,
                 "statut": "verification_echec",
+                "execute": True,
                 "verification": {"verifie": False},
             })
 
@@ -46,6 +48,7 @@ class TestRejouerOutilEchoue(unittest.TestCase):
                 "outil": outil,
                 "arguments": arguments,
                 "statut": "succes",
+                "execute": True,
                 "verification": {"verifie": True},
             })
 
@@ -60,6 +63,26 @@ class TestRejouerOutilEchoue(unittest.TestCase):
         self.assertEqual(
             moteur.derniers_resultats_outils[0]["statut"], "succes"
         )
+
+    def test_resultat_inconnu_rejouable_et_diagnostic_conserve_sans_preuve(self):
+        moteur = self.creer_moteur()
+        moteur.derniers_resultats_outils[0].update(
+            statut="verification_inconnue",
+            verification={"verifie": None},
+        )
+
+        def simuler_inconnu(outil, arguments):
+            moteur.derniers_resultats_outils.append({
+                "outil": outil,
+                "arguments": arguments,
+                "statut": "verification_inconnue",
+                "execute": True,
+                "verification": {"verifie": None},
+            })
+
+        moteur._executer_outil = simuler_inconnu
+        self.assertFalse(moteur.rejouer_outil_echoue("outil_test", ["outil_test"]))
+        self.assertEqual(len(moteur.derniers_resultats_outils), 2)
 
 
 if __name__ == "__main__":

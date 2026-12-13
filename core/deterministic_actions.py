@@ -1,6 +1,7 @@
 """Execution deterministe des actions simples - sans LLM."""
 import re
 import unicodedata
+import os
 
 from core.tool_guard import verifier_execution
 
@@ -268,7 +269,7 @@ def _ecrire_et_relire(chemin, contenu, ecrire, lire):
     return True, str(resultat)[:300]
 
 
-def tenter(objectif, agent=None, outils_autorises=None,
+def _tenter(objectif, agent=None, outils_autorises=None,
            autorisation_destructive=False):
     """Essaie d'executer l'objectif sans LLM. Retourne dict ou None.
 
@@ -434,6 +435,7 @@ def tenter(objectif, agent=None, outils_autorises=None,
             from core.tools import creer_dossier
             r = creer_dossier(chemin)
             return {"ok": True, "outil": "creer_dossier", "chemin": chemin,
+                    "resultat": str(r),
                     "message": f"Dossier {chemin} cree. {str(r)[:200]}"}
         except Exception as e:
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
@@ -584,3 +586,59 @@ def tenter(objectif, agent=None, outils_autorises=None,
             return {"ok": False, "erreur": f"{type(e).__name__}: {e}"}
 
     return None
+
+
+def tenter(objectif, agent=None, outils_autorises=None,
+           autorisation_destructive=False):
+    """Retourne un succes uniquement quand le chemin deterministe a une preuve."""
+    resultat = _tenter(
+        objectif, agent=agent, outils_autorises=outils_autorises,
+        autorisation_destructive=autorisation_destructive,
+    )
+    if not isinstance(resultat, dict):
+        return resultat
+    sortie_action = str(resultat.get("resultat", resultat.get("message", ""))).lstrip()
+    if (
+        sortie_action.startswith(("Erreur", "Échec", "ECHEC", "ÉCHEC"))
+        or ": Erreur" in sortie_action
+        or "\nErreur" in sortie_action
+    ):
+        resultat.update(ok=False, statut_preuve="echec",
+                        erreur=resultat.get("erreur") or sortie_action[:500])
+        return resultat
+    if resultat.get("ok") is not True:
+        resultat.setdefault("statut_preuve", "inconnu" if resultat.get("refuse") else "echec")
+        return resultat
+
+    outil = resultat.get("outil")
+    if outil == "ecrire_fichier" and resultat.get("resultat"):
+        resultat["statut_preuve"] = "succes"
+        resultat["preuve"] = "fichier relu et contenu identique"
+    elif outil == "creer_dossier" and os.path.isdir(resultat.get("chemin", "")):
+        resultat["statut_preuve"] = "succes"
+        resultat["preuve"] = "dossier present apres creation"
+    elif outil == "supprimer_fichier" and not os.path.exists(resultat.get("chemin", "")):
+        resultat["statut_preuve"] = "succes"
+        resultat["preuve"] = "fichier absent apres suppression"
+    elif outil in {"lire_fichier", "lister_fichiers", "lister_projets", "lister_taches", "lire_batterie", "lire_wifi"}:
+        sortie = resultat.get("resultat")
+        if sortie is None and outil in {"lister_projets", "lister_taches", "lire_batterie", "lire_wifi"}:
+            sortie = resultat.get("message", "").partition(":\n")[-1]
+        if sortie is not None and not str(sortie).lstrip().startswith("Erreur"):
+            resultat["statut_preuve"] = "succes"
+            resultat["preuve"] = "sortie reelle de l'outil de lecture"
+        else:
+            resultat.update(ok=False, statut_preuve="inconnu",
+                            erreur="Aucune sortie exploitable de l'outil de lecture.")
+    elif outil == "executer_tests_python":
+        sortie = str(resultat.get("resultat", ""))
+        if sortie.startswith(("SUCCES :", "SUCCÈS :")) and "passed" in sortie:
+            resultat["statut_preuve"] = "succes"
+            resultat["preuve"] = "sortie pytest avec tests reussis"
+        else:
+            resultat.update(ok=False, statut_preuve="echec",
+                            erreur="La sortie pytest ne prouve pas la reussite des tests.")
+    else:
+        resultat.update(ok=False, statut_preuve="inconnu",
+                        erreur="Action executee, mais aucune preuve de resultat n'est disponible.")
+    return resultat

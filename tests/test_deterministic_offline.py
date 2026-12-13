@@ -45,6 +45,18 @@ def test_dossier():
     os.rmdir("espace_travail/_test_dir")
 
 
+def test_creation_dossier_en_erreur_est_un_echec(monkeypatch):
+    from core import tools
+    monkeypatch.setattr(tools, "creer_dossier", lambda chemin: "Erreur : acces refuse")
+    r = tenter(
+        "cree le dossier espace_travail/_test_dir_echec",
+        agent="01_developpeur",
+        outils_autorises=["creer_dossier"],
+    )
+    assert r and r["ok"] is False
+    assert r["statut_preuve"] == "echec"
+
+
 def test_liste_projets():
     r = tenter(
         "liste les projets",

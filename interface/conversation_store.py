@@ -53,6 +53,14 @@ class ConversationStore:
                 CREATE INDEX IF NOT EXISTS idx_messages_conversation
                 ON messages(conversation_id, id)
             """)
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS image_contexts (
+                    conversation_id TEXT PRIMARY KEY,
+                    summary TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    FOREIGN KEY (conversation_id) REFERENCES conversations(id)
+                )
+            """)
 
     @staticmethod
     def creer_titre(message):
@@ -127,3 +135,22 @@ class ConversationStore:
                 (date, identifiant),
             )
         return True
+
+    def enregistrer_contexte_image(self, identifiant, resume):
+        """Conserve le résumé texte, jamais les octets de l'image."""
+        with self.connexion() as db:
+            db.execute(
+                """INSERT INTO image_contexts (conversation_id, summary, updated_at)
+                   SELECT id, ?, ? FROM conversations WHERE id = ?
+                   ON CONFLICT(conversation_id) DO UPDATE SET
+                   summary = excluded.summary, updated_at = excluded.updated_at""",
+                (str(resume)[:12000], maintenant(), identifiant),
+            )
+
+    def obtenir_contexte_image(self, identifiant):
+        with self.connexion() as db:
+            ligne = db.execute(
+                "SELECT summary FROM image_contexts WHERE conversation_id = ?",
+                (identifiant,),
+            ).fetchone()
+        return ligne["summary"] if ligne else None

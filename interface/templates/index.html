@@ -6,6 +6,7 @@
     <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
     <meta name="theme-color" content="#080d18">
     <meta name="color-scheme" content="dark light">
+    <meta name="csrf-token" content="{{ csrf }}">
     <title>Sam Sarr</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
 </head>
@@ -73,7 +74,20 @@
 </main>
 
 <form id="formulaire" class="saisie">
+    <div id="apercu-photo" class="apercu-photo" hidden>
+        <img id="image-selectionnee" alt="Aperçu de l’image sélectionnée">
+        <div class="photo-actions">
+            <span id="nom-image"></span>
+            <button type="button" id="remplacer-photo">Remplacer</button>
+            <button type="button" id="supprimer-photo" aria-label="Supprimer l’image">Supprimer</button>
+        </div>
+        <p id="etat-photo" role="status"></p>
+    </div>
+    <input id="fichier-photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    <input id="fichier-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
     <div class="boite">
+        <button type="button" id="bouton-photo" class="bouton-photo" title="Choisir une image">📷 PHOTO</button>
+        <button type="button" id="bouton-camera" class="bouton-camera" title="Prendre une photo">Caméra</button>
         <textarea id="champ" rows="1" placeholder="Pose ta question à Sam Sarr" autocomplete="off"></textarea>
         <button type="button" id="micro" aria-label="Démarrer l'enregistrement" title="Parler à Sam Sarr">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -336,6 +350,80 @@ async function surveillerActivite(id, interfaceActivite) {
 
 
 let conversationActive = null;
+let photoSelectionnee = null;
+let urlApercuPhoto = null;
+
+const champPhoto = document.getElementById('fichier-photo');
+const champCamera = document.getElementById('fichier-camera');
+const apercuPhoto = document.getElementById('apercu-photo');
+function choisirPhoto(fichier) {
+    if (!fichier) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(fichier.type)) {
+        document.getElementById('etat-photo').textContent = 'Format refusé. Choisis une image JPEG, PNG ou WebP.';
+        return;
+    }
+    if (fichier.size > 8 * 1024 * 1024) {
+        document.getElementById('etat-photo').textContent = 'Image trop volumineuse (maximum : 8 Mo).';
+        return;
+    }
+    photoSelectionnee = fichier;
+    if (urlApercuPhoto) URL.revokeObjectURL(urlApercuPhoto);
+    urlApercuPhoto = URL.createObjectURL(fichier);
+    document.getElementById('image-selectionnee').src = urlApercuPhoto;
+    document.getElementById('nom-image').textContent = fichier.name || 'Photo prise avec la caméra';
+    document.getElementById('etat-photo').textContent = '';
+    apercuPhoto.hidden = false;
+}
+champPhoto.addEventListener('change', () => choisirPhoto(champPhoto.files[0]));
+champCamera.addEventListener('change', () => choisirPhoto(champCamera.files[0]));
+document.getElementById('bouton-photo').addEventListener('click', () => champPhoto.click());
+document.getElementById('bouton-camera').addEventListener('click', () => champCamera.click());
+document.getElementById('remplacer-photo').addEventListener('click', () => champPhoto.click());
+document.getElementById('supprimer-photo').addEventListener('click', () => {
+    photoSelectionnee = null;
+    champPhoto.value = '';
+    champCamera.value = '';
+    if (urlApercuPhoto) URL.revokeObjectURL(urlApercuPhoto);
+    urlApercuPhoto = null;
+    apercuPhoto.hidden = true;
+});
+
+async function envoyerPhoto(question) {
+    if (occupe || !photoSelectionnee) return;
+    occupe = true;
+    envoi.disabled = true;
+    if (accueil) accueil.remove();
+    const texteUtilisateur = question || 'Analyse cette image.';
+    ajouterUtilisateur('📷 ' + texteUtilisateur);
+    const zone = ajouterAssistant();
+    zone.textContent = 'Analyse de l’image en cours…';
+    document.getElementById('etat-photo').textContent = 'Analyse en cours…';
+    try {
+        const formulaireImage = new FormData();
+        formulaireImage.append('image', photoSelectionnee);
+        formulaireImage.append('question', question);
+        if (conversationActive) formulaireImage.append('conversation_id', conversationActive);
+        const r = await fetch('/api/vision/analyser', {
+            method: 'POST',
+            headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+            body: formulaireImage,
+        });
+        const donnees = await r.json();
+        if (!r.ok) throw new Error(donnees.erreur || 'Analyse impossible.');
+        zone.innerHTML = markdown(donnees.reponse);
+        conversationActive = donnees.conversation_id;
+        try { localStorage.setItem('sam_sarr_conversation_id', conversationActive); } catch (e) {}
+        await chargerListeConversations();
+        document.getElementById('supprimer-photo').click();
+    } catch (erreur) {
+        zone.textContent = erreur.message || 'Erreur pendant l’analyse de l’image.';
+        document.getElementById('etat-photo').textContent = erreur.message || 'Analyse impossible.';
+    } finally {
+        occupe = false;
+        envoi.disabled = false;
+        champ.focus();
+    }
+}
 
 async function chargerListeConversations() {
     const liste = document.getElementById('liste-conversations');
@@ -880,6 +968,12 @@ micro.addEventListener('click', async function () {
 formulaire.addEventListener('submit', function (e) {
     e.preventDefault();
     const t = champ.value.trim();
+    if (photoSelectionnee) {
+        champ.value = '';
+        ajuster();
+        envoyerPhoto(t);
+        return;
+    }
     if (!t) { return; }
     champ.value = '';
     ajuster();

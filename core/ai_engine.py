@@ -285,10 +285,11 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
         Ce dictionnaire devient la source de vérité pour la validation.
         Le texte de 'resultat' reste destiné à l'explication humaine.
         """
-        verification = verification or {
-            "verifie": False,
-            "details": "Aucune verification effectuee."
-        }
+        if verification is None:
+            verification = {
+                "verifie": None,
+                "details": "Aucune preuve de verification disponible."
+            }
 
         if statut is None:
             if not disponible:
@@ -299,10 +300,12 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
                 statut = "arguments_invalides"
             elif not execute:
                 statut = "echec_execution"
+            elif isinstance(verification, dict) and verification.get("verifie") is False:
+                statut = "verification_echec"
             elif verification.get("verifie") is True:
                 statut = "succes"
             else:
-                statut = "verification_echec"
+                statut = "verification_inconnue"
 
         return {
             "outil": nom_fonction,
@@ -349,7 +352,8 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
             if (
                 resultat.get("outil") == outil
                 and isinstance(verification, dict)
-                and verification.get("verifie") is False
+                and verification.get("verifie") is not True
+                and resultat.get("execute") is True
             ):
                 entree = resultat
                 break
@@ -843,7 +847,12 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
         ):
             statut = "succes"
         else:
-            statut = "verification_echec"
+            statut = (
+                "verification_echec"
+                if isinstance(verification, dict)
+                and verification.get("verifie") is False
+                else "verification_inconnue"
+            )
 
         entree = self._normaliser_resultat_outil(
             nom_fonction,
