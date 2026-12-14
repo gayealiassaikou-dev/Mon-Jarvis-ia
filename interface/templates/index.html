@@ -130,6 +130,7 @@ function _unlockAudio() {
 
 let confirmationVocaleEnAttente = false;
 let audioVocalEnCours = null;
+let derniereReponseSam = "";
 
 function echapper(t) {
     return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -417,6 +418,7 @@ async function envoyerPhoto(question) {
         });
         const donnees = await r.json();
         if (!r.ok) throw new Error(donnees.erreur || 'Analyse impossible.');
+        derniereReponseSam = donnees.reponse || '';
         zone.innerHTML = markdown(donnees.reponse);
         conversationActive = donnees.conversation_id;
         try { localStorage.setItem('sam_sarr_conversation_id', conversationActive); } catch (e) {}
@@ -496,6 +498,7 @@ async function chargerConversation(identifiant) {
             if (message.role === 'user') {
                 ajouterUtilisateur(message.content);
             } else if (message.role === 'assistant') {
+                derniereReponseSam = message.content;
                 const zone = ajouterAssistant();
                 zone.innerHTML = markdown(message.content);
             }
@@ -634,9 +637,26 @@ async function envoyer(texte) {
 
     const commande = normaliserCommande(texte);
 
-    // Patch 6 : detection directe des demandes de voix haute
-    if (/(repond|reponds|lis|parle|active|allume|mets|utilise)\s+.*(voix|haute voix|audio)/i.test(texte) ||
-        /(a|à|en)\s+haute\s+voix/i.test(texte)) {
+    // Commandes de lecture : elles agissent directement sur le dernier
+    // message de Sam et ne passent jamais par le routeur d'outils/mission.
+    if (/^(lis|lit|lire)(?:\s+(?:ton|ta|le|la|mon|ma|ce|cette|ca|cela|dernier|derniere|resultat|reponse|analyse|message|texte|a|voix|haute))*\s*[.!?]*$/.test(commande) ||
+        /^(lis|lit)\s+(ca|cela)\s+(a|en)\s+(?:haute voix|voix haute)[.!?]*$/.test(commande)) {
+        lectureVocaleActivee = true;
+        voixForceeOff = false;
+        await afficherReponseLocale(texte,
+            derniereReponseSam || "Je n'ai pas encore de réponse à lire.",
+            Boolean(derniereReponseSam));
+        return;
+    }
+    if (/^(continue|reprends|reprendre)(?:\s+(la\s+)?(lecture|voix|audio))?[.!?]*$/.test(commande) && audioVocalEnCours) {
+        audioVocalEnCours.play().catch(function () {});
+        return;
+    }
+
+    // Une demande explicite de lecture active la voix sans demander une
+    // seconde autorisation.
+    if (/(repond|reponds|lis|parle|active|allume|mets|utilise)\s+.*(voix|haute voix|audio)/i.test(commande) ||
+        /(a|en)\s+haute voix/i.test(commande)) {
         lectureVocaleActivee = true;
         voixForceeOff = false;
     }
@@ -659,24 +679,10 @@ async function envoyer(texte) {
     if (/(arrete|stop|desactive|coupe).*(voix|lecture|parler)/.test(commande)) {
         confirmationVocaleEnAttente = false;
         lectureVocaleActivee = false;
-        if (audioVocalEnCours) {
-            audioVocalEnCours.pause();
-            audioVocalEnCours = null;
-        }
+        if (audioVocalEnCours) audioVocalEnCours.pause();
         await afficherReponseLocale(
             texte,
             "D'accord, la lecture à haute voix est désactivée.",
-            false
-        );
-        return;
-    }
-
-    if (/(haute voix|voix haute|oralement)/.test(commande) &&
-        /(repond|parl|lis)/.test(commande)) {
-        confirmationVocaleEnAttente = true;
-        await afficherReponseLocale(
-            texte,
-            "Oui. Je peux lire mes réponses à haute voix. Souhaites-tu activer cette fonction ?",
             false
         );
         return;
@@ -818,6 +824,7 @@ async function envoyer(texte) {
             await ecrire(zone, reponseFinale || 'Reponse vide.');
         }
         const _txt_final = reponseFinale || '';
+        derniereReponseSam = _txt_final;
         const _estPulaar = /[ɓɗƴŋɲñƁƊƳŊƝÑ]/.test(_txt_final) ||
                            /\b(jam|pulaar|miɗo|hol|alhamdulillah|jaaraama|e jam|ko |ñaaw|mbele)\b/i.test(_txt_final);
         if ((lectureVocaleActivee || _estPulaar) && !voixForceeOff) {

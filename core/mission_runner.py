@@ -83,6 +83,8 @@ def executer(max_missions=1, dry_run=False, mission_id=None):
             continue
 
         try:
+            if m.get("statut") == "nouvelle":
+                mm.mettre_a_jour_statut(mid, "en_cours")
             sous_taches = mm.obtenir_sous_taches(mid)
             if not sous_taches:
                 print(f"[Planner] Decomposition de {mid}...")

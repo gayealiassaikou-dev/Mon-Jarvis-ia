@@ -214,6 +214,22 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             and len(objectifs) >= 2
         )
 
+    @staticmethod
+    def _demande_reellement_complexe(commande, decision, analyse_securite):
+        """Le LLM ne peut pas transformer une question en mission.
+
+        La création d'une mission automatique exige une demande explicitement
+        actionnable et plusieurs objectifs détectés indépendamment du LLM.
+        """
+        if not Jarvis._demande_complexe_a_planifier(decision):
+            return False
+        if not isinstance(analyse_securite, dict):
+            return False
+        if analyse_securite.get("type") != "action":
+            return False
+        objectifs = analyse_securite.get("objectifs") or []
+        return len(objectifs) >= 2
+
     def _planifier_si_demande_complexe(self, commande, decision):
         """Cree et planifie une mission pour une demande multi-objectifs.
 
@@ -226,19 +242,30 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         try:
             from core.mission_manager import MissionManager as _MM
             _mm = _MM()
+            cible = " ".join(str(commande).casefold().split())
+            for existante in _mm.lister_missions():
+                objectif_existante = " ".join(
+                    str(existante.get("objectif") or "").casefold().split()
+                )
+                if (objectif_existante and objectif_existante == cible
+                        and existante.get("statut") in {"nouvelle", "en_cours", "bloquee"}):
+                    return (
+                        f"Cette demande correspond déjà à la mission "
+                        f"{existante['id']} (statut : {existante.get('statut')}). "
+                        "Aucune nouvelle mission n'a été créée."
+                    )
             _mission = _mm.creer_mission(
                 nom=(decision.get("analyse") or {}).get("resume") or commande,
                 objectif=commande,
                 priorite="normale",
             )
-            _mm.mettre_a_jour_statut(_mission["id"], "en_cours")
             from core.mission_planner import planifier as _planifier
             _plan = _planifier(_mission["id"])
             if _plan.get("ok"):
                 return (
-                    f"Mission {_mission['id']} planifiee en "
+                    f"Mission {_mission['id']} creee et planifiee en "
                     f"{_plan['nb']} sous-taches "
-                    f"(source : {_plan.get('source', 'inconnue')}). "
+                    f"(statut : en attente, source : {_plan.get('source', 'inconnue')}). "
                     "Aucune execution automatique : lance "
                     "`python -m core.mission_runner --max 1`."
                 )
@@ -253,7 +280,8 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
     def traiter_commande(self, commande, retourner_reponse=False,
                          activity_tracker=None, demande_id=None,
                          agent_force=None, on_chunk=None,
-                         _confirmation=False):
+                         _confirmation=False, historique_conversation=None,
+                         contexte_additionnel=""):
         def suivre(message, statut="information"):
             if activity_tracker is not None and demande_id is not None:
                 try:
@@ -304,6 +332,8 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                         demande_id=demande_id,
                         on_chunk=on_chunk,
                         _confirmation=True,
+                        historique_conversation=historique_conversation,
+                        contexte_additionnel=contexte_additionnel,
                     )
                 # Empreinte incoherente : ne jamais rejouer une autre action.
                 message = (
@@ -359,9 +389,9 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         # (qui sait deja supprimer un fichier) et le mode automatique
         # (missions et sous-taches, sans interaction possible).
         analyse_securite = {}
-        historique_recent = []
+        historique_recent = list(historique_conversation or [])
         try:
-            if not agent_force:
+            if not agent_force and historique_conversation is None:
                 historique_recent = self.memory_manager.obtenir_historique_recent(8)
             analyse_securite = reasoning.analyser(
                 commande, historique_recent
@@ -660,12 +690,21 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 try:
                     from core.mission_manager import MissionManager as _MM
                     _mm = _MM()
+                    cible = " ".join(objectif.casefold().split())
+                    _mission = next((m for m in _mm.lister_missions()
+                                     if " ".join(str(m.get("objectif") or "").casefold().split()) == cible
+                                     and m.get("statut") in {"nouvelle", "en_cours", "bloquee"}), None)
+                    if _mission:
+                        msg = (f"Cette demande correspond déjà à la mission {_mission['id']} "
+                               f"(statut : {_mission.get('statut')}). Aucune nouvelle mission n'a été créée.")
+                        if retourner_reponse:
+                            return msg
+                        return
                     _mission = _mm.creer_mission(nom=objectif, objectif=objectif, priorite="normale")
-                    _mm.mettre_a_jour_statut(_mission["id"], "en_cours")
                     from core.mission_planner import planifier as _planifier
                     _plan = _planifier(_mission["id"])
                     if _plan.get("ok"):
-                        msg = f"Mission {_mission['id']} planifiee en {_plan['nb']} sous-taches."
+                        msg = f"Mission {_mission['id']} créée et planifiée en {_plan['nb']} sous-tâches (statut : en attente)."
                         if _do_execute:
                             from core.subtask_executor import executer_mission as _exec
                             _res = _exec(_mission["id"])
@@ -743,7 +782,9 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             if (
                 not agent_force
                 and not _execution_sous_tache
-                and self._demande_complexe_a_planifier(decision)
+                and self._demande_reellement_complexe(
+                    commande, decision, analyse_securite
+                )
             ):
                 msg = self._planifier_si_demande_complexe(commande, decision)
                 print(msg)
@@ -796,6 +837,8 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             contexte_complet = (
                 self.contexte + (("\n\n" + self.contexte_faits) if self.contexte_faits and any(m in str(commande).casefold() for m in ("sam", "sarr", "outils", "agent", "internet", "web", "modele", "modèle", "memoire", "mémoire", "historique", "capacite", "capacité", "acces", "accès", "connaissance", "peux-tu", "peux tu", "que sais")) else "") + "\n\n" + contexte_agent + "\n\n" + regle_securite
             )
+            if contexte_additionnel:
+                contexte_complet += "\n\nContexte de cette conversation :\n" + str(contexte_additionnel)[:12000]
             # Projets et tâches : transmettre l'état actuel au moteur IA.
             try:
                 etat_projets = lire_etat_projets_taches()
@@ -840,7 +883,11 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
 
             contexte_complet += "\n\nREGLE FORMAT PULAAR (imperative) : Ne reproduis JAMAIS un JSON brut dans tes reponses. Si un souvenir, un echange anterieur, un outil ou une memoire contient un JSON Daande Lenol, extrais uniquement la valeur utile (translation, sensOuTraduction, traductionOuSens, correctedText) et reponds en texte naturel."
 
-            historique = self.memory_manager.obtenir_historique_recent()
+            historique = (
+                list(historique_conversation)
+                if historique_conversation is not None
+                else self.memory_manager.obtenir_historique_recent()
+            )
 
             # Le DecisionEngine choisit les outils nécessaires à cette demande.
             # On applique une seconde fois les permissions de l'agent

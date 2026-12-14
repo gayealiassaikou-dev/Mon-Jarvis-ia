@@ -543,6 +543,24 @@ def _nettoyer_reponse_pulaar(reponse):
     return (texte.strip() if texte else reponse)
 
 
+def _historique_pour_jarvis(conversation_id):
+    """Construit un historique limité aux échanges de cette conversation."""
+    if not conversation_id:
+        return []
+    messages = conversation_store.obtenir_messages(conversation_id) or []
+    echanges = []
+    question = None
+    for message in messages:
+        if message.get("role") == "user":
+            question = message.get("content", "")
+        elif message.get("role") == "assistant" and question is not None:
+            echanges.append({"question": question, "reponse": message.get("content", "")})
+            question = None
+    if question is not None:
+        echanges.append({"question": question, "reponse": ""})
+    return echanges[-8:]
+
+
 @app.route("/api/whatsapp", methods=["POST"])
 def whatsapp_api():
     data = request.get_json(silent=True) or {}
@@ -583,7 +601,7 @@ def chat():
         conversation_store.obtenir_contexte_image(conversation_id)
         if isinstance(conversation_id, str) else None
     )
-    commande_jarvis = _avec_contexte_image(message, contexte_image)
+    commande_jarvis = message
 
     try:
         if conversation_id is None:
@@ -595,6 +613,7 @@ def chat():
         ):
             return jsonify({"reponse": "Conversation introuvable."}), 404
 
+        historique_conversation = _historique_pour_jarvis(conversation_id)
         conversation_store.ajouter_message(
             conversation_id, "user", message
         )
@@ -615,6 +634,11 @@ def chat():
                 retourner_reponse=True,
                 activity_tracker=activity_tracker,
                 demande_id=demande_id,
+                historique_conversation=historique_conversation,
+                contexte_additionnel=(
+                    "Description de l'image analysée précédemment :\n" + contexte_image
+                    if contexte_image else ""
+                ),
             )
         activity_tracker.ajouter_etape(
             demande_id, "Réponse préparée", "succes"
@@ -657,11 +681,12 @@ def chat_stream():
         conversation_store.obtenir_contexte_image(conversation_id)
         if isinstance(conversation_id, str) else None
     )
-    commande_jarvis = _avec_contexte_image(message, contexte_image)
+    commande_jarvis = message
     try:
         if conversation_id is None:
             conversation = conversation_store.creer_conversation(message)
             conversation_id = conversation["id"]
+        historique_conversation = _historique_pour_jarvis(conversation_id)
         conversation_store.ajouter_message(conversation_id, "user", message)
     except Exception:
         app.logger.exception("Erreur sauvegarde conversation")
@@ -691,6 +716,11 @@ def chat_stream():
                     activity_tracker=activity_tracker,
                     demande_id=demande_id,
                     on_chunk=_on_chunk,
+                    historique_conversation=historique_conversation,
+                    contexte_additionnel=(
+                        "Description de l'image analysée précédemment :\n" + contexte_image
+                        if contexte_image else ""
+                    ),
                 )
             resultat_final["reponse"] = _nettoyer_reponse_pulaar(str(resultat_final["reponse"]))
             resultat_final["succes"] = True

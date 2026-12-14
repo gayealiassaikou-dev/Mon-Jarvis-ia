@@ -54,7 +54,7 @@ class MissionManager:
 
     def mettre_a_jour_statut(self, mission_id, nouveau_statut):
         transitions_autorisees = {
-            "nouvelle": {"en_cours", "annulee"},
+            "nouvelle": {"en_cours", "bloquee", "annulee"},
             "en_cours": {"terminee", "bloquee", "annulee"},
             "bloquee": {"en_cours", "annulee"},
             "terminee": set(),
@@ -273,7 +273,7 @@ class MissionManager:
         return nettoyees
 
     def missions_a_reprendre(self):
-        """Retourne les missions en_cours ou bloquee, triees par priorite.
+        """Retourne les missions nouvelles, en_cours ou bloquees, triees.
         Exclut les missions dangereuses (suppression core, .env, etc.)."""
         ordre = {"critique": 0, "haute": 1, "normale": 2, "faible": 3}
         MOTS_DANGEREUX = [
@@ -283,7 +283,7 @@ class MissionManager:
         ]
         a_reprendre = []
         for m in self.lister_missions():
-            if m.get("statut") not in {"en_cours", "bloquee"}:
+            if m.get("statut") not in {"nouvelle", "en_cours", "bloquee"}:
                 continue
             if m.get("abandonnee"):
                 continue
