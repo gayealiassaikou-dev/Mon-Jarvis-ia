@@ -258,6 +258,7 @@ body {
     flex: 0 0 auto;
     width: 100%;
     max-width: 792px;
+    min-width: 0;
     margin: 0 auto;
     padding: 8px 16px calc(8px + env(safe-area-inset-bottom));
 }
@@ -286,9 +287,11 @@ body {
 
 .apercu-photo {
     display: grid;
-    grid-template-columns: 76px minmax(0, 1fr);
+    grid-template-columns: minmax(0, 120px) minmax(0, 1fr);
     gap: 8px 12px;
     align-items: center;
+    min-width: 0;
+    max-width: 100%;
     margin-bottom: 8px;
     padding: 10px;
     border: 1px solid var(--bordure);
@@ -297,7 +300,16 @@ body {
 }
 
 .apercu-photo[hidden] { display: none; }
-.apercu-photo img { width: 76px; height: 64px; object-fit: cover; border-radius: 10px; }
+.apercu-photo > img {
+    display: block;
+    width: 100%;
+    max-width: 120px;
+    height: 96px;
+    max-height: 120px;
+    object-fit: contain;
+    border-radius: 10px;
+}
+.apercu-photo > * { min-width: 0; }
 .photo-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .photo-actions span { flex: 1 1 100%; overflow-wrap: anywhere; font-size: 0.8rem; }
 .photo-actions button { min-height: 30px; }
@@ -411,6 +423,8 @@ textarea::placeholder {
     .saisie { padding-left: 8px; padding-right: 8px; }
     .boite { gap: 5px; padding-left: 8px; }
     .bouton-photo, .bouton-camera { padding: 0 7px; font-size: 0.72rem; }
+    .apercu-photo { grid-template-columns: minmax(0, 96px) minmax(0, 1fr); gap: 8px; }
+    .apercu-photo > img { max-width: 96px; height: 80px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

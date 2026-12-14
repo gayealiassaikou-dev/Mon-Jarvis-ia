@@ -374,8 +374,15 @@ function choisirPhoto(fichier) {
     document.getElementById('etat-photo').textContent = '';
     apercuPhoto.hidden = false;
 }
-champPhoto.addEventListener('change', () => choisirPhoto(champPhoto.files[0]));
-champCamera.addEventListener('change', () => choisirPhoto(champCamera.files[0]));
+champPhoto.addEventListener('change', () => {
+    choisirPhoto(champPhoto.files[0]);
+    // Autorise la sélection répétée du même fichier après suppression/remplacement.
+    champPhoto.value = '';
+});
+champCamera.addEventListener('change', () => {
+    choisirPhoto(champCamera.files[0]);
+    champCamera.value = '';
+});
 document.getElementById('bouton-photo').addEventListener('click', () => champPhoto.click());
 document.getElementById('bouton-camera').addEventListener('click', () => champCamera.click());
 document.getElementById('remplacer-photo').addEventListener('click', () => champPhoto.click());
