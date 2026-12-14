@@ -85,9 +85,18 @@
     </div>
     <input id="fichier-photo" type="file" accept="image/jpeg,image/png,image/webp" hidden>
     <input id="fichier-camera" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" hidden>
+    <input id="fichier-piece-jointe" type="file" accept="image/jpeg,image/png,image/webp" hidden>
     <div class="boite">
-        <button type="button" id="bouton-photo" class="bouton-photo" title="Choisir une image">📷 PHOTO</button>
-        <button type="button" id="bouton-camera" class="bouton-camera" title="Prendre une photo">Caméra</button>
+        <div class="menu-pieces-jointes">
+            <button type="button" id="bouton-ajout" class="bouton-ajout" aria-label="Ajouter une pièce jointe" aria-haspopup="menu" aria-expanded="false" aria-controls="menu-ajout">+</button>
+            <div id="menu-ajout" class="menu-ajout" role="menu" aria-label="Ajouter une pièce jointe" hidden>
+                <button type="button" role="menuitem" data-action="camera"><span aria-hidden="true">📷</span> Prendre une photo</button>
+                <button type="button" role="menuitem" data-action="image"><span aria-hidden="true">▧</span> Choisir une image</button>
+                <button type="button" role="menuitem" data-action="fichier" aria-label="Joindre un fichier image, JPEG, PNG ou WebP"><span aria-hidden="true">📎</span> Joindre un fichier image</button>
+            </div>
+        </div>
+        <button type="button" id="bouton-photo" class="bouton-photo" title="Choisir une image" hidden>📷 PHOTO</button>
+        <button type="button" id="bouton-camera" class="bouton-camera" title="Prendre une photo" hidden>Caméra</button>
         <textarea id="champ" rows="1" placeholder="Pose ta question à Sam Sarr" autocomplete="off"></textarea>
         <button type="button" id="micro" aria-label="Démarrer l'enregistrement" title="Parler à Sam Sarr">
             <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -356,7 +365,33 @@ let urlApercuPhoto = null;
 
 const champPhoto = document.getElementById('fichier-photo');
 const champCamera = document.getElementById('fichier-camera');
+const champPieceJointe = document.getElementById('fichier-piece-jointe');
 const apercuPhoto = document.getElementById('apercu-photo');
+const boutonAjout = document.getElementById('bouton-ajout');
+const menuAjout = document.getElementById('menu-ajout');
+function fermerMenuAjout() {
+    menuAjout.hidden = true;
+    boutonAjout.setAttribute('aria-expanded', 'false');
+}
+boutonAjout.addEventListener('click', () => {
+    const ouvert = menuAjout.hidden;
+    menuAjout.hidden = !ouvert;
+    boutonAjout.setAttribute('aria-expanded', String(ouvert));
+});
+menuAjout.addEventListener('click', (evenement) => {
+    const action = evenement.target.closest('[data-action]')?.dataset.action;
+    if (!action) return;
+    fermerMenuAjout();
+    if (action === 'camera') document.getElementById('bouton-camera').click();
+    if (action === 'image') document.getElementById('bouton-photo').click();
+    if (action === 'fichier') champPieceJointe.click();
+});
+document.addEventListener('click', (evenement) => {
+    if (!evenement.target.closest('.menu-pieces-jointes')) fermerMenuAjout();
+});
+document.addEventListener('keydown', (evenement) => {
+    if (evenement.key === 'Escape') fermerMenuAjout();
+});
 function choisirPhoto(fichier) {
     if (!fichier) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(fichier.type)) {
@@ -383,6 +418,10 @@ champPhoto.addEventListener('change', () => {
 champCamera.addEventListener('change', () => {
     choisirPhoto(champCamera.files[0]);
     champCamera.value = '';
+});
+champPieceJointe.addEventListener('change', () => {
+    choisirPhoto(champPieceJointe.files[0]);
+    champPieceJointe.value = '';
 });
 document.getElementById('bouton-photo').addEventListener('click', () => champPhoto.click());
 document.getElementById('bouton-camera').addEventListener('click', () => champCamera.click());

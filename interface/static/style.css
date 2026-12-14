@@ -265,13 +265,73 @@ body {
 }
 
 .boite {
+    position: relative;
     display: flex;
     align-items: flex-end;
-    gap: 8px;
+    gap: 10px;
     background: var(--saisie);
     border-radius: 26px;
-    padding: 8px 8px 8px 18px;
+    padding: 8px;
 }
+
+.menu-pieces-jointes { position: relative; flex: 0 0 40px; align-self: flex-end; }
+.bouton-ajout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 1px solid var(--bordure);
+    border-radius: 50%;
+    background: transparent;
+    color: var(--texte);
+    font: inherit;
+    font-size: 27px;
+    font-weight: 300;
+    line-height: 1;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+}
+.bouton-ajout:focus-visible, .menu-ajout button:focus-visible { outline: 2px solid #42baff; outline-offset: 2px; }
+.menu-ajout {
+    position: absolute;
+    z-index: 20;
+    left: 0;
+    bottom: calc(100% + 10px);
+    display: grid;
+    gap: 3px;
+    width: max-content;
+    min-width: 208px;
+    max-width: min(260px, calc(100vw - 24px));
+    padding: 6px;
+    border: 1px solid var(--bordure);
+    border-radius: 16px;
+    background: var(--saisie);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 28%);
+    transform-origin: bottom left;
+    animation: menu-ajout-entree 120ms ease-out;
+}
+.menu-ajout[hidden] { display: none; }
+.menu-ajout button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--texte);
+    font: inherit;
+    font-size: 0.92rem;
+    text-align: left;
+    cursor: pointer;
+}
+.menu-ajout button:hover { background: color-mix(in srgb, var(--texte) 8%, transparent); }
+.menu-ajout button span { width: 22px; text-align: center; }
+@keyframes menu-ajout-entree { from { opacity: 0; transform: translateY(4px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
 
 .bouton-photo, .bouton-camera, .photo-actions button {
     min-height: 36px;
@@ -428,9 +488,15 @@ textarea::placeholder {
 
 @media (max-width: 520px) {
     .saisie { padding-left: 8px; padding-right: 8px; }
-    .boite { gap: 5px; padding-left: 8px; }
-    .bouton-photo, .bouton-camera { padding: 0 7px; font-size: 0.72rem; }
+    .boite { gap: 7px; padding: 7px; }
+    .menu-pieces-jointes { flex-basis: 38px; }
+    .bouton-ajout { width: 38px; height: 38px; }
+    #envoi, #micro { flex-basis: 36px; width: 36px; height: 36px; }
     .apercu-photo { grid-template-columns: 120px minmax(0, 1fr); gap: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .menu-ajout { animation: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
