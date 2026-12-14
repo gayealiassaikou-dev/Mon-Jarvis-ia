@@ -3,28 +3,32 @@
 }
 
 :root {
-    --fond: #212121;
-    --texte: #ececec;
-    --discret: #b4b4b4;
-    --bulle: #303030;
-    --saisie: #303030;
-    --bordure: #3a3a3a;
-    --code: #0d0d0d;
-    --bouton: #ffffff;
-    --bouton-texte: #000000;
+    --fond: #000000;
+    --texte: #F5F5F5;
+    --discret: #BDBDBD;
+    --bulle: #292929;
+    --saisie: #292929;
+    --bordure: #414141;
+    --code: #171717;
+    --bouton: #E87924;
+    --bouton-texte: #171717;
+    --accent: #E87924;
+    --accent-doux: #F2A15A;
 }
 
 @media (prefers-color-scheme: light) {
     :root {
-        --fond: #ffffff;
-        --texte: #0d0d0d;
-        --discret: #6b6b6b;
-        --bulle: #f4f4f4;
-        --saisie: #f4f4f4;
-        --bordure: #e5e5e5;
-        --code: #f7f7f8;
-        --bouton: #000000;
-        --bouton-texte: #ffffff;
+        --fond: #000000;
+        --texte: #F5F5F5;
+        --discret: #BDBDBD;
+        --bulle: #292929;
+        --saisie: #292929;
+        --bordure: #414141;
+        --code: #171717;
+        --bouton: #E87924;
+        --bouton-texte: #171717;
+        --accent: #E87924;
+        --accent-doux: #F2A15A;
     }
 }
 
@@ -83,7 +87,7 @@ body {
     display: flex;
     align-items: center;
     justify-content: center;
-    filter: drop-shadow(0 0 18px rgba(38, 157, 255, .38));
+    filter: drop-shadow(0 0 14px rgba(232, 121, 36, .18));
 }
 
 .logo-grand svg {
@@ -148,7 +152,7 @@ body {
 .bulle {
     max-width: 85%;
     padding: 10px 18px;
-    background: var(--bulle);
+    background: var(--fond);
     border-radius: 22px;
     line-height: 1.5;
     white-space: pre-wrap;
@@ -293,7 +297,7 @@ body {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
-.bouton-ajout:focus-visible, .menu-ajout button:focus-visible { outline: 2px solid #42baff; outline-offset: 2px; }
+.bouton-ajout:focus-visible, .menu-ajout button:focus-visible { outline: 2px solid var(--accent-doux); outline-offset: 2px; }
 .menu-ajout {
     position: absolute;
     z-index: 20;
@@ -534,7 +538,7 @@ textarea::placeholder {
     height: 9px;
     flex: 0 0 9px;
     border-radius: 50%;
-    background: #d6a84f;
+    background: var(--accent-doux);
 }
 
 .activite.terminee .activite-point {
@@ -687,7 +691,7 @@ body {
 .conversation-element:focus-visible,
 #nouvelle-discussion:focus-visible,
 #bouton-historique:focus-visible {
-    outline: 2px solid var(--bouton);
+    outline: 2px solid var(--accent-doux);
     outline-offset: 2px;
 }
 
@@ -773,26 +777,26 @@ body {
     flex-wrap: wrap;
     gap: 6px;
     padding: 8px 12px;
-    background: #0d1421;
-    border-top: 1px solid #1a2233;
+    background: var(--fond);
+    border-top: 1px solid var(--bordure);
 }
 .barre-actions .action {
     flex: 1 1 auto;
     min-width: 100px;
     padding: 8px 10px;
-    background: #1a2233;
-    color: #cfe3ff;
-    border: 1px solid #2a3a52;
+    background: var(--bulle);
+    color: var(--texte);
+    border: 1px solid var(--bordure);
     border-radius: 6px;
     font-size: 12px;
     cursor: pointer;
     transition: background 0.15s;
 }
 .barre-actions .action:hover {
-    background: #24334a;
-    border-color: #4fc3f7;
+    background: #38312b;
+    border-color: var(--accent-doux);
 }
 .barre-actions .action:active {
-    background: #168bff;
-    color: #fff;
+    background: var(--accent);
+    color: #171717;
 }

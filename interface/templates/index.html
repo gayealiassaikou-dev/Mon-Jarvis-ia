@@ -4,8 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <link rel="manifest" href="{{ url_for('static', filename='manifest.webmanifest') }}">
-    <meta name="theme-color" content="#080d18">
-    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#171717">
+    <meta name="color-scheme" content="dark">
     <meta name="csrf-token" content="{{ csrf }}">
     <title>Sam Sarr</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
@@ -36,15 +36,15 @@
     <div id="accueil" class="accueil">
         <div class="logo-grand" role="img" aria-label="Œil bleu de Sam Sarr">
             <svg class="oeil-anime" viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-                <defs><linearGradient id="iris-bleu" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9be8ff"/><stop offset=".5" stop-color="#168bff"/><stop offset="1" stop-color="#1239b8"/></linearGradient></defs>
-                <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#071b35" stroke="#42baff" stroke-width="5"/>
+                <defs><linearGradient id="iris-bleu" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F2A15A"/><stop offset=".5" stop-color="#E87924"/><stop offset="1" stop-color="#E87924"/></linearGradient></defs>
+                <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#292929" stroke="#E87924" stroke-width="5"/>
                 <g class="iris">
-                    <circle cx="120" cy="75" r="38" fill="url(#iris-bleu)" stroke="#9be8ff" stroke-width="3"/>
-                    <circle cx="120" cy="75" r="19" fill="#020817"/>
+                    <circle cx="120" cy="75" r="38" fill="url(#iris-bleu)" stroke="#F2A15A" stroke-width="3"/>
+                    <circle cx="120" cy="75" r="19" fill="#171717"/>
                     <circle cx="108" cy="61" r="8" fill="white"/>
-                    <circle cx="137" cy="88" r="4" fill="#bcecff"/>
+                    <circle cx="137" cy="88" r="4" fill="#F5F5F5"/>
                 </g>
-                <path d="M32 75 C58 46 87 34 120 34 C153 34 182 46 208 75" fill="none" stroke="#8cddff" stroke-width="2" opacity=".55"/>
+                <path d="M32 75 C58 46 87 34 120 34 C153 34 182 46 208 75" fill="none" stroke="#F2A15A" stroke-width="2" opacity=".55"/>
             </svg>
         </div>
         <h1>Comment puis-je t'aider ?</h1>
@@ -59,12 +59,12 @@
     <div class="ligne assistant">
         <div class="avatar" role="img" aria-label="Œil de Sam Sarr">
         <svg class="oeil-anime" viewBox="0 0 240 150" aria-hidden="true">
-            <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#071b35" stroke="#42baff" stroke-width="7"/>
+            <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#292929" stroke="#E87924" stroke-width="7"/>
             <g class="iris">
-                <circle cx="120" cy="75" r="38" fill="#168bff" stroke="#9be8ff" stroke-width="5"/>
-                <circle cx="120" cy="75" r="19" fill="#020817"/>
+                <circle cx="120" cy="75" r="38" fill="#E87924" stroke="#F2A15A" stroke-width="5"/>
+                <circle cx="120" cy="75" r="19" fill="#171717"/>
                 <circle cx="108" cy="61" r="8" fill="white"/>
-                <circle cx="137" cy="88" r="4" fill="#bcecff"/>
+                <circle cx="137" cy="88" r="4" fill="#F5F5F5"/>
             </g>
         </svg>
     </div>
@@ -219,12 +219,12 @@ function ajouterAssistant() {
     l.className = 'ligne assistant';
     l.innerHTML = `<div class="avatar" role="img" aria-label="Œil de Sam Sarr">
         <svg class="oeil-anime" viewBox="0 0 240 150" aria-hidden="true">
-            <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#071b35" stroke="#42baff" stroke-width="7"/>
+            <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#292929" stroke="#E87924" stroke-width="7"/>
             <g class="iris">
-                <circle cx="120" cy="75" r="38" fill="#168bff" stroke="#9be8ff" stroke-width="5"/>
-                <circle cx="120" cy="75" r="19" fill="#020817"/>
+                <circle cx="120" cy="75" r="38" fill="#E87924" stroke="#F2A15A" stroke-width="5"/>
+                <circle cx="120" cy="75" r="19" fill="#171717"/>
                 <circle cx="108" cy="61" r="8" fill="white"/>
-                <circle cx="137" cy="88" r="4" fill="#bcecff"/>
+                <circle cx="137" cy="88" r="4" fill="#F5F5F5"/>
             </g>
         </svg>
     </div><div class="texte"></div>`;
@@ -566,10 +566,10 @@ function demarrerNouvelleDiscussion() {
     const logo = document.createElement('div');
     logo.className = 'logo-grand';
     logo.innerHTML = `<svg class="oeil-anime" viewBox="0 0 240 150" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <defs><linearGradient id="iris-bleu-nouveau" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9be8ff"/><stop offset=".5" stop-color="#168bff"/><stop offset="1" stop-color="#1239b8"/></linearGradient></defs>
-        <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#071b35" stroke="#42baff" stroke-width="5"/>
-        <g class="iris"><circle cx="120" cy="75" r="38" fill="url(#iris-bleu-nouveau)" stroke="#9be8ff" stroke-width="3"/><circle cx="120" cy="75" r="19" fill="#020817"/><circle cx="108" cy="61" r="8" fill="white"/><circle cx="137" cy="88" r="4" fill="#bcecff"/></g>
-        <path d="M32 75 C58 46 87 34 120 34 C153 34 182 46 208 75" fill="none" stroke="#8cddff" stroke-width="2" opacity=".55"/>
+        <defs><linearGradient id="iris-bleu-nouveau" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F2A15A"/><stop offset=".5" stop-color="#E87924"/><stop offset="1" stop-color="#E87924"/></linearGradient></defs>
+        <path d="M12 75 C42 31 82 12 120 12 C158 12 198 31 228 75 C198 119 158 138 120 138 C82 138 42 119 12 75Z" fill="#292929" stroke="#E87924" stroke-width="5"/>
+        <g class="iris"><circle cx="120" cy="75" r="38" fill="url(#iris-bleu-nouveau)" stroke="#F2A15A" stroke-width="3"/><circle cx="120" cy="75" r="19" fill="#171717"/><circle cx="108" cy="61" r="8" fill="white"/><circle cx="137" cy="88" r="4" fill="#F5F5F5"/></g>
+        <path d="M32 75 C58 46 87 34 120 34 C153 34 182 46 208 75" fill="none" stroke="#F2A15A" stroke-width="2" opacity=".55"/>
     </svg>`;
 
     const titre = document.createElement('h1');
@@ -1081,13 +1081,13 @@ if ("serviceWorker" in navigator) {
 .barre-vocale{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;gap:10px;padding:0 10px;z-index:5;color:inherit}
 .barre-vocale[hidden]{display:none}
 .barre-vocale button{width:36px;height:36px;border:0;border-radius:50%;cursor:pointer;flex:0 0 auto;font-size:18px;line-height:1;color:inherit;background:transparent}
-.barre-vocale .bv-envoyer{background:#168bff;color:#fff}
+.barre-vocale .bv-envoyer{background:#E87924;color:#171717}
 .bv-point{width:10px;height:10px;border-radius:50%;background:#ff4d4f;flex:0 0 auto;animation:bvClignote 1s infinite}
 .bv-temps{font-variant-numeric:tabular-nums;font-size:15px;min-width:38px}
 .bv-ondes{flex:1;display:flex;align-items:center;gap:3px;height:32px;overflow:hidden}
-.bv-ondes span{flex:1;min-width:2px;max-width:5px;height:12%;border-radius:2px;background:#42baff}
+.bv-ondes span{flex:1;min-width:2px;max-width:5px;height:12%;border-radius:2px;background:#F2A15A}
 @keyframes bvClignote{50%{opacity:.25}}
-#transcription-vocale{margin:0 auto 8px;max-width:720px;padding:6px 12px;border:1px solid rgba(66,186,255,.4);border-radius:12px;background:rgba(66,186,255,.12);font-size:14px;text-align:center}
+#transcription-vocale{margin:0 auto 8px;max-width:720px;padding:6px 12px;border:1px solid rgba(242,161,90,.4);border-radius:12px;background:rgba(232,121,36,.12);font-size:14px;text-align:center}
 #transcription-vocale[hidden]{display:none}
 </style>
 <script>
