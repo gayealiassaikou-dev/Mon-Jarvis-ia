@@ -2,6 +2,9 @@
 import json
 import os
 import re
+import tempfile
+import fcntl
+import functools
 from datetime import datetime
 
 from core import chemins
@@ -17,6 +20,17 @@ OUTILS_REJOUABLES = {
 }
 
 
+def _verrouille(fonction):
+    @functools.wraps(fonction)
+    def enveloppe(*args, **kwargs):
+        os.makedirs(os.path.dirname(CHEMIN), exist_ok=True)
+        with open(CHEMIN + ".lock", "a+b") as verrou:
+            fcntl.flock(verrou.fileno(), fcntl.LOCK_EX)
+            try: return fonction(*args, **kwargs)
+            finally: fcntl.flock(verrou.fileno(), fcntl.LOCK_UN)
+    return enveloppe
+
+
 def _charger():
     if not os.path.exists(CHEMIN):
         return {"sequences": []}
@@ -24,13 +38,30 @@ def _charger():
         with open(CHEMIN, "r", encoding="utf-8") as f:
             return json.load(f)
     except Exception:
-        return {"sequences": []}
+        sauvegarde = CHEMIN + ".bak"
+        try:
+            with open(sauvegarde, "r", encoding="utf-8") as f:
+                donnees = json.load(f)
+            if not isinstance(donnees, dict) or not isinstance(donnees.get("sequences"), list):
+                raise ValueError("format de sauvegarde invalide")
+            return donnees
+        except Exception as exc:
+            raise ValueError("Fichier de cristallisation illisible; donnees conservees") from exc
 
 
 def _sauvegarder(d):
     os.makedirs(os.path.dirname(CHEMIN), exist_ok=True)
-    with open(CHEMIN, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2, ensure_ascii=False)
+    fd, temporaire = tempfile.mkstemp(prefix=".crystallized-", dir=os.path.dirname(CHEMIN))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2, ensure_ascii=False)
+            f.flush(); os.fsync(f.fileno())
+        if os.path.exists(CHEMIN):
+            import shutil
+            shutil.copy2(CHEMIN, CHEMIN + ".bak")
+        os.replace(temporaire, CHEMIN)
+    finally:
+        if os.path.exists(temporaire): os.unlink(temporaire)
 
 
 def _signature(objectif):
@@ -40,6 +71,7 @@ def _signature(objectif):
     return " ".join(sorted(mots))
 
 
+@_verrouille
 def enregistrer_sequence(objectif, resultats_outils):
     """Enregistre la sequence d'outils d'une sous-tache reussie.
 
@@ -57,7 +89,11 @@ def enregistrer_sequence(objectif, resultats_outils):
         # Ne garder que les outils qui ont VRAIMENT reussi
         statut = r.get("statut")
         execute = r.get("execute")
-        if statut != "succes" and execute is not True:
+        verification = r.get("verification")
+        if (statut != "succes" or execute is not True
+                or not isinstance(verification, dict)
+                or verification.get("verifie") is not True
+                or r.get("statut_preuve") == "echec"):
             continue
         args = r.get("arguments", {}) or {}
         if not isinstance(args, dict):

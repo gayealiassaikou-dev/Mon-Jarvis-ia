@@ -78,6 +78,7 @@ _ENDPOINTS_PUBLICS = {
 
 app.secret_key = os.environ.get(_VARIABLE_CLE_SESSION) or secrets.token_hex(32)
 app.config.update(
+    JARVIS_WEB_HOST=os.environ.get("JARVIS_WEB_HOST", "127.0.0.1"),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("JARVIS_WEB_COOKIE_SECURE") == "1",
@@ -91,7 +92,11 @@ def _mot_de_passe_attendu():
 
 
 def _authentification_active():
-    return bool(_mot_de_passe_attendu())
+    # Le mode ouvert exige une ecoute explicitement limitee a localhost.
+    hote = str(app.config.get("JARVIS_WEB_HOST", "0.0.0.0")).strip().lower()
+    ecoute_locale = hote in {"localhost", "127.0.0.1", "::1"}
+    acces_distant = has_request_context() and request.remote_addr not in ("127.0.0.1", "::1")
+    return bool(_mot_de_passe_attendu()) or not ecoute_locale or acces_distant
 
 
 def _empreinte_mot_de_passe():
@@ -225,7 +230,7 @@ def _jeton_csrf():
 
 
 def _csrf_valide():
-    recu = request.form.get("csrf", "")
+    recu = request.headers.get("X-CSRF-Token", "") or request.form.get("csrf", "")
     attendu = session.get("csrf", "")
     return (
         isinstance(recu, str)
@@ -251,9 +256,17 @@ def _exiger_authentification():
             return jsonify({"erreur": "Accès refusé."}), 401
         return None
 
-    if not _authentification_active():
-        return None
+    # Politique CSRF unique pour toute mutation, egalement en mode local.
+    # La route de connexion valide elle-meme le jeton avant examen du secret.
+    if request.method not in {"GET", "HEAD", "OPTIONS", "TRACE"} and request.endpoint != "connexion":
+        if not _csrf_valide():
+            return jsonify({"erreur": "Jeton CSRF invalide ou absent."}), 400
+
     if request.endpoint in _ENDPOINTS_PUBLICS:
+        return None
+    if not _mot_de_passe_attendu() and _authentification_active():
+        return jsonify({"erreur": "Authentification distante non configuree."}), 503
+    if not _authentification_active():
         return None
     if _session_valide():
         return None
@@ -318,7 +331,7 @@ def connexion():
     ), (401 if erreur else 200)
 
 
-@app.route("/deconnexion", methods=["GET", "POST"])
+@app.route("/deconnexion", methods=["POST"])
 def deconnexion():
     session.clear()
     return redirect(url_for("connexion"))
@@ -945,9 +958,9 @@ def vocal():
     )
 
 if __name__ == "__main__":
-    if not _authentification_active():
+    if not _mot_de_passe_attendu():
         app.logger.warning(
-            "%s non defini : l'interface web est accessible sans authentification.",
+            "%s non defini : les acces distants seront refuses.",
             _VARIABLE_MOT_DE_PASSE,
         )
-    app.run(host="0.0.0.0", port=5000)
+    app.run(host=app.config["JARVIS_WEB_HOST"], port=5000)

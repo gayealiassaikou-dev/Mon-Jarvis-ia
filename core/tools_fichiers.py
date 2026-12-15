@@ -497,13 +497,21 @@ def ecrire_fichier(chemin, contenu):
     if erreur_syntaxe:
         return erreur_syntaxe
 
-    # Sauvegarde automatique avant toute modification d'un fichier existant.
-    # Best-effort : une copie impossible ne bloque pas l'ecriture validee.
+    # Une modification n'est autorisee que si sa sauvegarde a ete creee.
     try:
-        from core.sauvegardes import sauvegarder_avant_ecriture
-        sauvegarder_avant_ecriture(chemin_reel, DOSSIER_AUTORISE)
+        from core.sauvegardes import (
+            sauvegarder_avant_ecriture, est_une_sauvegarde,
+        )
+        existant_a_sauvegarder = (
+            os.path.isfile(chemin_reel)
+            and not est_une_sauvegarde(chemin_reel, DOSSIER_AUTORISE)
+        )
+        copie = sauvegarder_avant_ecriture(chemin_reel, DOSSIER_AUTORISE)
+        if existant_a_sauvegarder and not copie:
+            return f"Erreur : sauvegarde préalable impossible pour {chemin}; modification annulée."
     except Exception:
-        pass
+        if os.path.isfile(chemin_reel):
+            return f"Erreur : sauvegarde préalable impossible pour {chemin}; modification annulée."
 
     try:
         fd = os.open(chemin_reel, _drapeaux_ouverture(os.O_RDWR))

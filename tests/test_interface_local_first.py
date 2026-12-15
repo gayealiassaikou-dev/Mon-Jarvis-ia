@@ -16,10 +16,12 @@ class TestInterfaceLocalFirst(unittest.TestCase):
     @patch("interface.app.jarvis.traiter_commande")
     def test_envoyer_affiche_la_reponse_locale_sans_appel_ia(self, traiter):
         traiter.return_value = "Réponse locale de Sam Sarr."
+        page = self.client.get("/").data.decode("utf-8")
+        csrf = page.split('name="csrf-token" content="', 1)[1].split('"', 1)[0]
 
         reponse = self.client.post(
             "/envoyer",
-            data={"message": "Quelle est ma demande ?"},
+            data={"message": "Quelle est ma demande ?", "csrf": csrf},
         )
 
         self.assertEqual(reponse.status_code, 200)

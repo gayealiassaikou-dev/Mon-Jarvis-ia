@@ -1,5 +1,6 @@
 """Sauvegarde automatique avant modification d'un fichier par Jarvis."""
 from pathlib import Path
+from unittest.mock import patch
 
 from core import sauvegardes
 from core.tools_fichiers import ecrire_fichier
@@ -88,3 +89,13 @@ def test_ecriture_refusee_ne_cree_pas_de_sauvegarde():
 
     assert resultat.startswith("Erreur")
     assert not _sauvegardes().exists()
+
+
+def test_echec_de_sauvegarde_annule_la_modification():
+    cible = Path.cwd() / "espace_travail" / "note.txt"
+    cible.parent.mkdir(parents=True, exist_ok=True)
+    cible.write_text("version originale", encoding="utf-8")
+    with patch.object(sauvegardes, "sauvegarder_avant_ecriture", return_value=None):
+        resultat = ecrire_fichier("espace_travail/note.txt", "nouveau contenu")
+    assert resultat.startswith("Erreur")
+    assert cible.read_text(encoding="utf-8") == "version originale"

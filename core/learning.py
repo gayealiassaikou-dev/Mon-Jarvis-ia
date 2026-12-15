@@ -2,11 +2,25 @@
 import json
 import os
 import re
+import tempfile
+import fcntl
+import functools
 from datetime import datetime
 
 from core import chemins
 
 CHEMIN = chemins.chemin_apprentissages()
+
+
+def _verrouille(fonction):
+    @functools.wraps(fonction)
+    def enveloppe(*args, **kwargs):
+        os.makedirs(os.path.dirname(CHEMIN), exist_ok=True)
+        with open(CHEMIN + ".lock", "a+b") as verrou:
+            fcntl.flock(verrou.fileno(), fcntl.LOCK_EX)
+            try: return fonction(*args, **kwargs)
+            finally: fcntl.flock(verrou.fileno(), fcntl.LOCK_UN)
+    return enveloppe
 
 
 def _charger():
@@ -15,14 +29,32 @@ def _charger():
     try:
         with open(CHEMIN, "r", encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
-        return {"echecs": [], "solutions": []}
+    except Exception as exc:
+        sauvegarde = CHEMIN + ".bak"
+        try:
+            with open(sauvegarde, "r", encoding="utf-8") as f:
+                donnees = json.load(f)
+            if not isinstance(donnees, dict) or not all(isinstance(donnees.get(k), list) for k in ("echecs", "solutions")):
+                raise ValueError("format sauvegarde invalide")
+            return donnees
+        except Exception as erreur:
+            raise ValueError("Fichier apprentissage illisible; donnees conservees") from exc
 
 
 def _sauvegarder(d):
     os.makedirs(os.path.dirname(CHEMIN), exist_ok=True)
-    with open(CHEMIN, "w", encoding="utf-8") as f:
-        json.dump(d, f, indent=2, ensure_ascii=False)
+    os.makedirs(os.path.dirname(CHEMIN), exist_ok=True)
+    fd, temporaire = tempfile.mkstemp(prefix=".apprentissage-", dir=os.path.dirname(CHEMIN))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2, ensure_ascii=False)
+            f.flush(); os.fsync(f.fileno())
+        if os.path.exists(CHEMIN):
+            import shutil
+            shutil.copy2(CHEMIN, CHEMIN + ".bak")
+        os.replace(temporaire, CHEMIN)
+    finally:
+        if os.path.exists(temporaire): os.unlink(temporaire)
 
 
 def _signature(objectif):
@@ -32,6 +64,7 @@ def _signature(objectif):
     return " ".join(sorted(mots))
 
 
+@_verrouille
 def enregistrer_echec(objectif, erreur, agent=None):
     """Enregistre un echec pour ameliorer les prompts futurs."""
     d = _charger()
@@ -59,6 +92,7 @@ def enregistrer_echec(objectif, erreur, agent=None):
     return echec
 
 
+@_verrouille
 def enregistrer_solution(objectif, solution, agent=None):
     """Enregistre une solution qui a marche."""
     d = _charger()

@@ -24,6 +24,9 @@ def _extraire_csrf(page):
 
 class TestWebAuth(unittest.TestCase):
     def setUp(self):
+        self._host = app.config.get("JARVIS_WEB_HOST")
+        app.config["JARVIS_WEB_HOST"] = "127.0.0.1"
+        self.addCleanup(lambda: app.config.__setitem__("JARVIS_WEB_HOST", self._host))
         self._env = patch.dict(os.environ, {"JARVIS_WEB_PASSWORD": MOT_DE_PASSE})
         self._env.start()
         self.addCleanup(self._env.stop)
@@ -101,7 +104,8 @@ class TestWebAuth(unittest.TestCase):
         self._connecter()
         self.assertEqual(self.client.get("/").status_code, 200)
 
-        reponse = self.client.post("/deconnexion")
+        csrf = self.client.get("/").data.decode().split('name="csrf-token" content="')[1].split('"')[0]
+        reponse = self.client.post("/deconnexion", headers={"X-CSRF-Token": csrf})
         self.assertEqual(reponse.status_code, 302)
         self.assertIn("/login", reponse.headers["Location"])
         self.assertEqual(self.client.get("/").status_code, 302)
@@ -175,6 +179,37 @@ class TestWebAuth(unittest.TestCase):
             reponse = self.client.get("/login")
             self.assertEqual(reponse.status_code, 302)
             self.assertEqual(reponse.headers["Location"], "/")
+
+    def test_csrf_exige_aussi_en_mode_local_sans_auth(self):
+        with patch.dict(os.environ, {"JARVIS_WEB_PASSWORD": ""}):
+            self.assertEqual(self.client.post("/activite/demarrer", json={}).status_code, 400)
+            page = self.client.get("/")
+            csrf = page.data.decode().split('name="csrf-token" content="')[1].split('"')[0]
+            reponse = self.client.post("/activite/demarrer", json={}, headers={"X-CSRF-Token": csrf})
+        self.assertEqual(reponse.status_code, 200)
+
+    def test_acces_distant_refuse_si_mot_de_passe_absent(self):
+        app.config["JARVIS_WEB_HOST"] = "0.0.0.0"
+        with patch.dict(os.environ, {"JARVIS_WEB_PASSWORD": ""}):
+            reponse = self.client.get("/", environ_base={"REMOTE_ADDR": "192.0.2.4"})
+        self.assertEqual(reponse.status_code, 503)
+
+    def test_ecoute_exposee_refuse_meme_client_local_sans_secret(self):
+        app.config["JARVIS_WEB_HOST"] = "0.0.0.0"
+        with patch.dict(os.environ, {"JARVIS_WEB_PASSWORD": ""}):
+            reponse = self.client.get("/")
+        self.assertEqual(reponse.status_code, 503)
+
+    def test_post_authentifie_exige_csrf_et_accepte_jeton(self):
+        self._connecter()
+        sans = self.client.post("/activite/demarrer", json={})
+        invalide = self.client.post("/activite/demarrer", json={}, headers={"X-CSRF-Token": "bad"})
+        valide = self.client.get("/")
+        csrf = valide.data.decode().split('name="csrf-token" content="')[1].split('"')[0]
+        avec = self.client.post("/activite/demarrer", json={}, headers={"X-CSRF-Token": csrf})
+        self.assertEqual(sans.status_code, 400)
+        self.assertEqual(invalide.status_code, 400)
+        self.assertEqual(avec.status_code, 200)
 
 
 if __name__ == "__main__":

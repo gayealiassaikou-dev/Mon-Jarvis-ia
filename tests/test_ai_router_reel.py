@@ -1,11 +1,12 @@
 from core.ai_router import AIRouter
 from core.ai_engine import AIEngine
 
-engine = AIEngine()
-router = AIRouter(engine)
+def main():
+    """Test fournisseur manuel ; aucune requete a l'import."""
+    engine = AIEngine()
+    router = AIRouter(engine)
+    print(router.demander("Bonjour, réponds simplement : Jarvis fonctionne"))
 
-reponse = router.demander(
-    "Bonjour, réponds simplement : Jarvis fonctionne"
-)
 
-print(reponse)
+if __name__ == "__main__":
+    main()

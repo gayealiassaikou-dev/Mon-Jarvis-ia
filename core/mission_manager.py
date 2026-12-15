@@ -1,6 +1,9 @@
 import json
 import os
 import uuid
+import tempfile
+import functools
+import fcntl
 from datetime import datetime
 
 from core import chemins, reasoning
@@ -11,26 +14,62 @@ STATUTS_VALIDES = ["nouvelle", "en_cours", "terminee", "bloquee", "annulee"]
 PRIORITES_VALIDES = ["critique", "haute", "normale", "faible"]
 
 
+def _verrouille(fonction):
+    """Verrou interprocessus autour d'une transaction complete de lecture/modification/ecriture."""
+    @functools.wraps(fonction)
+    def enveloppe(self, *args, **kwargs):
+        os.makedirs(os.path.dirname(self.chemin), exist_ok=True)
+        with open(self.chemin + ".lock", "a+b") as verrou:
+            fcntl.flock(verrou.fileno(), fcntl.LOCK_EX)
+            try:
+                return fonction(self, *args, **kwargs)
+            finally:
+                fcntl.flock(verrou.fileno(), fcntl.LOCK_UN)
+    return enveloppe
+
+
+def _ecrire_json_atomique(chemin, donnees):
+    dossier = os.path.dirname(chemin)
+    fd, temporaire = tempfile.mkstemp(prefix=".missions-", dir=dossier)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(donnees, f, indent=4, ensure_ascii=False)
+            f.flush(); os.fsync(f.fileno())
+        os.replace(temporaire, chemin)
+    finally:
+        if os.path.exists(temporaire): os.unlink(temporaire)
+
+
 class MissionManager:
 
     def __init__(self):
         self.chemin = CHEMIN_MISSIONS
         self._initialiser_fichier()
 
+    @_verrouille
     def _initialiser_fichier(self):
+        os.makedirs(os.path.dirname(self.chemin), exist_ok=True)
         if not os.path.exists(self.chemin):
-            os.makedirs(os.path.dirname(self.chemin), exist_ok=True)
-            with open(self.chemin, "w", encoding="utf-8") as f:
-                json.dump({"missions": []}, f, indent=4, ensure_ascii=False)
+            self._sauvegarder({"missions": []})
 
     def _charger(self):
         with open(self.chemin, "r", encoding="utf-8") as f:
-            return json.load(f)
+            donnees = json.load(f)
+        if not isinstance(donnees, dict) or not isinstance(donnees.get("missions"), list):
+            raise ValueError("Fichier missions invalide; donnees conservees")
+        return donnees
 
     def _sauvegarder(self, donnees):
-        with open(self.chemin, "w", encoding="utf-8") as f:
-            json.dump(donnees, f, indent=4, ensure_ascii=False)
+        dossier = os.path.dirname(self.chemin)
+        _ecrire_json_atomique(self.chemin, donnees)
+        try:
+            dfd = os.open(dossier, os.O_RDONLY)
+            try: os.fsync(dfd)
+            finally: os.close(dfd)
+        except OSError:
+            pass
 
+    @_verrouille
     def creer_mission(self, nom, objectif="", agents=None, priorite="normale"):
         if priorite not in PRIORITES_VALIDES:
             priorite = "normale"
@@ -52,6 +91,7 @@ class MissionManager:
         self._sauvegarder(donnees)
         return mission
 
+    @_verrouille
     def mettre_a_jour_statut(self, mission_id, nouveau_statut):
         transitions_autorisees = {
             "nouvelle": {"en_cours", "bloquee", "annulee"},
@@ -100,6 +140,7 @@ class MissionManager:
             missions = [m for m in missions if m["statut"] == statut]
         return missions
 
+    @_verrouille
     def ajouter_sous_tache(
         self, mission_id, agent, objectif, dependances=None
     ):
@@ -152,6 +193,7 @@ class MissionManager:
                 return mission.get("sous_taches", [])
         return []
 
+    @_verrouille
     def mettre_a_jour_sous_tache(
         self, mission_id, sous_tache_id, nouveau_statut, resultat=None
     ):
@@ -216,6 +258,7 @@ class MissionManager:
 
         return f"Mission {mission_id} introuvable."
 
+    @_verrouille
     def purger(self, jours=7):
         """Archive les missions terminees/annulees de plus de N jours."""
         from datetime import datetime, timedelta
@@ -241,12 +284,12 @@ class MissionManager:
                 with open(chemin_archive, "r", encoding="utf-8") as f:
                     arch = json.load(f)
             arch.setdefault("missions", []).extend(archivees)
-            with open(chemin_archive, "w", encoding="utf-8") as f:
-                json.dump(arch, f, indent=4, ensure_ascii=False)
+            _ecrire_json_atomique(chemin_archive, arch)
             donnees["missions"] = actives
             self._sauvegarder(donnees)
         return {"actives": len(actives), "archivees": len(archivees)}
 
+    @_verrouille
     def nettoyer_sous_taches_orphelines(self, minutes_seuil=10):
         """Detecte les sous-taches en_cours depuis trop longtemps (crash probable)
         et les remet en nouvelle pour retry propre."""

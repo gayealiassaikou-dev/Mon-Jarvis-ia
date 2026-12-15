@@ -11,6 +11,7 @@ elle est toujours signalée a l'appelant.
 import os
 import shutil
 import time
+import tempfile
 
 NOM_DOSSIER_SAUVEGARDES = ".sauvegardes"
 MAX_COPIES_CONSERVEES = 20
@@ -60,11 +61,20 @@ def sauvegarder_avant_ecriture(chemin, racine):
         relatif = os.path.basename(chemin)
 
     destination = os.path.join(dossier, relatif)
+    temporaire = None
     try:
         os.makedirs(os.path.dirname(destination), exist_ok=True)
-        shutil.copy2(chemin, destination)
+        fd, temporaire = tempfile.mkstemp(prefix=".backup-", dir=os.path.dirname(destination))
+        os.close(fd)
+        shutil.copy2(chemin, temporaire)
+        with open(temporaire, "rb") as copie:
+            os.fsync(copie.fileno())
+        os.replace(temporaire, destination)
     except OSError:
         return None
+    finally:
+        if temporaire and os.path.exists(temporaire):
+            os.unlink(temporaire)
 
     _purger(racine)
     return destination

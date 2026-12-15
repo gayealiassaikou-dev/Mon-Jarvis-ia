@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import threading
 from unittest import mock
 
 from core import mission_manager
@@ -78,6 +79,37 @@ class TestMissionManager(unittest.TestCase):
         m = self.mm.creer_mission("Test")
         retour = self.mm.mettre_a_jour_statut(m["id"], "nouvelle")
         self.assertIn("deja", retour)
+
+    def test_creations_concurrentes_sans_perte(self):
+        erreurs = []
+        def creer(i):
+            try:
+                self.mm.creer_mission(f"Mission {i}")
+            except Exception as exc:
+                erreurs.append(exc)
+        threads = [threading.Thread(target=creer, args=(i,)) for i in range(24)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(erreurs, [])
+        self.assertEqual(len(self.mm.lister_missions()), 24)
+
+    def test_json_corrompu_est_signale_sans_ecrasement(self):
+        with open(self.chemin, "w", encoding="utf-8") as f:
+            f.write('{"missions":')
+        with self.assertRaises(Exception):
+            self.mm.lister_missions()
+        with open(self.chemin, encoding="utf-8") as f:
+            self.assertEqual(f.read(), '{"missions":')
+
+    def test_interruption_avant_remplacement_conserve_ancienne_version(self):
+        mission = self.mm.creer_mission("A conserver")
+        ancienne = open(self.chemin, "rb").read()
+        with mock.patch.object(mission_manager.os, "replace", side_effect=OSError("interruption")):
+            with self.assertRaises(OSError):
+                self.mm._sauvegarder({"missions": []})
+        with open(self.chemin, "rb") as f:
+            self.assertEqual(f.read(), ancienne)
+        self.assertEqual(self.mm.obtenir_mission(mission["id"])["nom"], "A conserver")
 
 
 if __name__ == "__main__":

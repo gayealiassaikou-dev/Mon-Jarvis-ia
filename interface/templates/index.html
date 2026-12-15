@@ -74,6 +74,7 @@
 </main>
 
 <form id="formulaire" class="saisie">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
     <div id="apercu-photo" class="apercu-photo" hidden>
         <img id="image-selectionnee" alt="Aperçu de l’image sélectionnée">
         <div class="photo-actions">
@@ -613,7 +614,7 @@ async function lireReponseAudio(texte, zone) {
     try {
         const resultat = await fetch("/api/audio/synthetiser", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: { "Content-Type": "application/json", "X-CSRF-Token": document.querySelector('meta[name="csrf-token"]').content },
             body: JSON.stringify({ texte: texte })
         });
 
@@ -777,7 +778,7 @@ async function envoyer(texte) {
 
         const r = await fetch('/chat/stream', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content },
             body: JSON.stringify(body),
         });
 
@@ -975,6 +976,7 @@ micro.addEventListener('click', async function () {
 
                 const resultat = await fetch('/api/audio/transcrire', {
                     method: 'POST',
+                    headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
                     body: donnees
                 });
 
@@ -1237,7 +1239,7 @@ if ("serviceWorker" in navigator) {
     montrerPuce('Transcription en cours…');
     var message = null;
     try {
-      var r = await fetch('/api/audio/transcrire', { method: 'POST', body: form });
+      var r = await fetch('/api/audio/transcrire', { method: 'POST', headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content}, body: form });
       var d = await r.json();
       if (!r.ok || !d.message) throw new Error(d.erreur || 'Transcription impossible.');
       message = d.message;
