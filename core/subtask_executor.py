@@ -492,6 +492,10 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
 
         pretes = _pretes(sous_taches, statut_map)
         if not pretes:
+            echouees = [s for s in statut_map.values() if s == "echouee"]
+            if echouees:
+                mm.mettre_a_jour_statut(mission_id, "echouee")
+                return {"ok": False, "statut": "echouee", "etapes": etapes}
             bloquee = [s for s in statut_map.values() if s == "bloquee"]
             if bloquee:
                 mm.mettre_a_jour_statut(mission_id, "bloquee")

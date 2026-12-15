@@ -241,7 +241,14 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         """
         try:
             from core.mission_manager import MissionManager as _MM
+            from core.mission_brain import comprendre as _comprendre
             _mm = _MM()
+            comprehension = _comprendre(commande)
+            if comprehension.get("informations_manquantes"):
+                return (
+                    "Pour préparer cette mission sans supposer ta cible, "
+                    "précise : " + ", ".join(comprehension["informations_manquantes"]) + "."
+                )
             cible = " ".join(str(commande).casefold().split())
             for existante in _mm.lister_missions():
                 objectif_existante = " ".join(
@@ -258,6 +265,7 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 nom=(decision.get("analyse") or {}).get("resume") or commande,
                 objectif=commande,
                 priorite="normale",
+                comprehension=comprehension,
             )
             from core.mission_planner import planifier as _planifier
             _plan = _planifier(_mission["id"])

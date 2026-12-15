@@ -403,6 +403,26 @@ def _plan_local(mission, analyse):
     return valides[:MAX_SOUS_TACHES]
 
 
+def _outils_probables(agent, objectif):
+    """Selectionne uniquement des outils catalogue autorises pour l'agent."""
+    from core.agent_permissions import PERMISSIONS_AGENTS
+    texte = _sans_accents(objectif)
+    associations = (
+        (("executer_tests_python",), r"\b(?:tests?|pytest)\b"),
+        (("executer_tests_node",), r"\b(?:npm test|tests? node)\b"),
+        (("analyser_projet",), r"\b(?:analyser|audit|cartographier)\b.*\b(?:projet|depot|repo)\b"),
+        (("rechercher_web",), r"\b(?:rechercher|chercher|compar(?:e|er))\b.*\b(?:web|internet|sources?)\b"),
+        (("lire_fichier",), r"\b(?:lire|lis|ouvrir|examiner|consulter)\b.*\b(?:fichier|\.py|\.json|\.md)\b"),
+        (("ecrire_fichier",), r"\b(?:ecrire|ecris|creer|modifier|ajouter|generer)\b.*\b(?:fichier|module|rapport|test)\b"),
+    )
+    autorises = set(PERMISSIONS_AGENTS.get(agent, []))
+    outils = []
+    for candidats, motif in associations:
+        if re.search(motif, texte):
+            outils.extend(outil for outil in candidats if outil in autorises)
+    return list(dict.fromkeys(outils))
+
+
 def planifier(mission_id):
     mm = MissionManager()
     mission = mm.obtenir_mission(mission_id)
@@ -494,6 +514,13 @@ def planifier(mission_id):
                 sous_tache["agent"],
                 sous_tache["objectif"],
                 dependances,
+                description=sous_tache["objectif"],
+                outils=_outils_probables(sous_tache["agent"], sous_tache["objectif"]),
+                priorite=mission.get("priorite", "normale"),
+                criteres_reussite=[
+                    "Le résultat est conservé et les preuves réelles des outils sont contrôlées.",
+                    "Aucun succès n'est déclaré sans vérification disponible.",
+                ],
             )
             ids.append(creee["id"])
         except Exception as e:
@@ -505,6 +532,14 @@ def planifier(mission_id):
             break
 
     crees = [identifiant for identifiant in ids if identifiant]
+    if crees:
+        creees = mm.obtenir_sous_taches(mission_id)
+        mm.enregistrer_plan(mission_id, [
+            {cle: t.get(cle) for cle in (
+                "id", "objectif", "description", "dependances", "outils",
+                "priorite", "criteres_reussite", "statut",
+            )} for t in creees
+        ], source=source)
     if echecs:
         return {
             "ok": False,

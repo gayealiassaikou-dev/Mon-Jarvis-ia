@@ -93,14 +93,12 @@ def executer(max_missions=1, dry_run=False, mission_id=None):
                 if plan.get("ok"):
                     print(f"[Planner] {plan['nb']} sous-taches creees.")
                 else:
-                    print(f"[Planner] Echec ({plan.get('erreur')}), execution directe.")
-                    if plan.get("partiel"):
-                        mm.mettre_a_jour_statut(mid, "bloquee")
-                        print(
-                            "[Planner] Plan partiel : execution refusee "
-                            "(creation incomplete)."
-                        )
-                        continue
+                    mm.mettre_a_jour_statut(mid, "bloquee")
+                    print(
+                        f"[Planner] Planification impossible ({plan.get('erreur')}). "
+                        "Mission bloquee : aucun resultat ne peut etre verifie."
+                    )
+                    continue
 
             sous_taches = mm.obtenir_sous_taches(mid)
             if sous_taches:
@@ -123,33 +121,11 @@ def executer(max_missions=1, dry_run=False, mission_id=None):
                 else:
                     print(f"[ECHEC] Mission {mid} : {res.get('statut')}")
             else:
-                from core.jarvis import Jarvis
-                j = Jarvis()
-                reponse = j.traiter_commande(nom, retourner_reponse=True)
-                en_attente = getattr(j, "_action_en_attente", None)
-                refus = (
-                    not reponse
-                    or not isinstance(reponse, str)
-                    or "[Autorisation requise]" in reponse
-                    or "Je n'ai pas pu confirmer" in reponse
-                    or "Action sensible annulee" in reponse
+                mm.mettre_a_jour_statut(mid, "bloquee")
+                print(
+                    f"[Planner] Mission {mid} conservee en attente : "
+                    "aucune sous-tache avec preuve de resultat n'est disponible."
                 )
-                if en_attente:
-                    # Une autorisation humaine est indispensable : la mission
-                    # n'est ni terminee ni rejouee automatiquement.
-                    mm.mettre_a_jour_statut(mid, "bloquee")
-                    print(
-                        f"[AUTORISATION] Mission {mid} non executee : "
-                        "action sensible en attente d'une confirmation "
-                        "humaine."
-                    )
-                elif refus:
-                    mm.mettre_a_jour_statut(mid, "bloquee")
-                    print(f"[ECHEC] Mission {mid} non confirmee (directe).")
-                else:
-                    mm.mettre_a_jour_statut(mid, "terminee")
-                    print(f"[OK] Mission {mid} terminee (directe).")
-                    traitees += 1
         except Exception as e:
             print(f"[ERREUR] {mid} : {type(e).__name__}: {e}")
             try:

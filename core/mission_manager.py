@@ -10,7 +10,7 @@ from core import chemins, reasoning
 
 CHEMIN_MISSIONS = chemins.chemin_missions()
 
-STATUTS_VALIDES = ["nouvelle", "en_cours", "terminee", "bloquee", "annulee"]
+STATUTS_VALIDES = ["nouvelle", "en_cours", "terminee", "echouee", "bloquee", "en_attente_autorisation", "annulee"]
 PRIORITES_VALIDES = ["critique", "haute", "normale", "faible"]
 
 
@@ -70,7 +70,7 @@ class MissionManager:
             pass
 
     @_verrouille
-    def creer_mission(self, nom, objectif="", agents=None, priorite="normale"):
+    def creer_mission(self, nom, objectif="", agents=None, priorite="normale", comprehension=None):
         if priorite not in PRIORITES_VALIDES:
             priorite = "normale"
 
@@ -78,6 +78,9 @@ class MissionManager:
             "id": str(uuid.uuid4())[:8],
             "nom": nom,
             "objectif": objectif,
+            "comprehension": comprehension or {},
+            "plan": [],
+            "journal": [{"evenement": "mission_creee", "date": datetime.now().isoformat(timespec="seconds")}],
             "agents": agents if agents else [],
             "sous_taches": [],
             "priorite": priorite,
@@ -94,9 +97,11 @@ class MissionManager:
     @_verrouille
     def mettre_a_jour_statut(self, mission_id, nouveau_statut):
         transitions_autorisees = {
-            "nouvelle": {"en_cours", "bloquee", "annulee"},
-            "en_cours": {"terminee", "bloquee", "annulee"},
-            "bloquee": {"en_cours", "annulee"},
+            "nouvelle": {"en_cours", "bloquee", "en_attente_autorisation", "annulee"},
+            "en_cours": {"terminee", "echouee", "bloquee", "en_attente_autorisation", "annulee"},
+            "bloquee": {"en_cours", "en_attente_autorisation", "annulee"},
+            "en_attente_autorisation": {"en_cours", "bloquee", "annulee"},
+            "echouee": set(),
             "terminee": set(),
             "annulee": set(),
         }
@@ -121,6 +126,10 @@ class MissionManager:
 
                 mission["statut"] = nouveau_statut
                 mission["date_maj"] = datetime.now().isoformat(timespec="seconds")
+                mission.setdefault("journal", []).append({
+                    "evenement": "statut_mission", "statut": nouveau_statut,
+                    "date": mission["date_maj"],
+                })
                 self._sauvegarder(donnees)
                 return f"Mission {mission_id} mise a jour : {nouveau_statut}"
 
@@ -141,8 +150,26 @@ class MissionManager:
         return missions
 
     @_verrouille
+    def enregistrer_plan(self, mission_id, plan, source="inconnue"):
+        """Conserve un instantane lisible du plan sans toucher aux anciennes missions."""
+        donnees = self._charger()
+        for mission in donnees["missions"]:
+            if mission.get("id") != mission_id:
+                continue
+            mission["plan"] = list(plan or [])
+            mission.setdefault("journal", []).append({
+                "evenement": "plan_enregistre", "source": str(source),
+                "date": datetime.now().isoformat(timespec="seconds"),
+            })
+            mission["date_maj"] = datetime.now().isoformat(timespec="seconds")
+            self._sauvegarder(donnees)
+            return True
+        return False
+
+    @_verrouille
     def ajouter_sous_tache(
-        self, mission_id, agent, objectif, dependances=None
+        self, mission_id, agent, objectif, dependances=None, *,
+        description=None, outils=None, priorite="normale", criteres_reussite=None
     ):
         if not isinstance(agent, str) or not agent.strip():
             raise ValueError("Un agent valide est obligatoire.")
@@ -173,9 +200,15 @@ class MissionManager:
                 "id": str(uuid.uuid4())[:8],
                 "agent": agent.strip(),
                 "objectif": objectif.strip(),
+                "description": str(description or objectif).strip(),
+                "outils": list(outils or []),
+                "priorite": priorite if priorite in PRIORITES_VALIDES else "normale",
+                "criteres_reussite": list(criteres_reussite or []),
                 "statut": "nouvelle",
                 "dependances": list(dependances),
                 "resultat": None,
+                "erreur": None,
+                "autorisations": [],
                 "date_creation": datetime.now().isoformat(timespec="seconds"),
                 "date_maj": datetime.now().isoformat(timespec="seconds"),
             }
@@ -197,11 +230,13 @@ class MissionManager:
     def mettre_a_jour_sous_tache(
         self, mission_id, sous_tache_id, nouveau_statut, resultat=None
     ):
-        statuts = ["nouvelle", "en_cours", "terminee", "bloquee", "annulee"]
+        statuts = ["nouvelle", "en_cours", "terminee", "echouee", "bloquee", "en_attente_autorisation", "annulee"]
         transitions = {
-            "nouvelle": {"en_cours", "annulee"},
-            "en_cours": {"terminee", "bloquee", "annulee"},
-            "bloquee": {"en_cours", "annulee"},
+            "nouvelle": {"en_cours", "en_attente_autorisation", "annulee"},
+            "en_cours": {"terminee", "echouee", "bloquee", "en_attente_autorisation", "annulee"},
+            "bloquee": {"en_cours", "en_attente_autorisation", "annulee"},
+            "en_attente_autorisation": {"en_cours", "bloquee", "annulee"},
+            "echouee": set(),
             "terminee": set(),
             "annulee": set(),
         }
@@ -245,9 +280,16 @@ class MissionManager:
                 sous_tache["statut"] = nouveau_statut
                 if resultat is not None:
                     sous_tache["resultat"] = resultat
+                    if nouveau_statut in {"echouee", "bloquee", "en_attente_autorisation"}:
+                        sous_tache["erreur"] = str(resultat)[:1000]
                 sous_tache["date_maj"] = datetime.now().isoformat(
                     timespec="seconds"
                 )
+                mission.setdefault("journal", []).append({
+                    "evenement": "statut_sous_tache", "sous_tache_id": sous_tache_id,
+                    "statut": nouveau_statut,
+                    "date": sous_tache["date_maj"],
+                })
                 self._sauvegarder(donnees)
                 return (
                     f"Sous-tache {sous_tache_id} mise a jour : "
