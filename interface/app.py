@@ -5,6 +5,7 @@ import hashlib
 import math
 import secrets
 import tempfile
+import subprocess
 import queue
 import threading
 import time
@@ -248,7 +249,7 @@ def _csrf_valide():
 
 @app.before_request
 def _exiger_authentification():
-    if request.endpoint == "whatsapp_api":
+    if request.endpoint in {"whatsapp_api", "whatsapp_audio_api"}:
         if request.remote_addr not in ("127.0.0.1", "::1"):
             return jsonify({"erreur": "Accès local uniquement."}), 403
         try:
@@ -604,6 +605,109 @@ def whatsapp_api():
     except Exception:
         app.logger.exception("Erreur dans le relais WhatsApp")
         return jsonify({"reponse": "Une erreur interne est survenue."}), 500
+
+
+@app.route("/api/whatsapp/audio", methods=["POST"])
+def whatsapp_audio_api():
+    """Traite un vocal entrant et renvoie la réponse au format voix WhatsApp."""
+    audio = request.files.get("audio")
+    if audio is None:
+        return jsonify({"erreur": "Fichier audio manquant."}), 400
+
+    extension = os.path.splitext(audio.filename or "")[1].lower()
+    if extension not in {".ogg", ".opus", ".m4a", ".mp4", ".wav", ".webm", ".aac", ".mp3"}:
+        return jsonify({"erreur": "Format audio non accepté."}), 400
+
+    source = resultat = source_tts = None
+    try:
+        contenu = audio.read(25 * 1024 * 1024 + 1)
+        if not contenu:
+            return jsonify({"erreur": "Fichier audio vide."}), 400
+        if len(contenu) > 25 * 1024 * 1024:
+            return jsonify({"erreur": "Fichier audio trop volumineux."}), 413
+
+        with tempfile.NamedTemporaryFile(suffix=extension, delete=False) as f:
+            f.write(contenu)
+            source = f.name
+        app.logger.info(
+            "WhatsApp vocal: audio reçu (%s, %d octets, %s)",
+            extension, len(contenu), audio.mimetype or "type inconnu",
+        )
+
+        # Réutilise le STT déjà présent (AssemblyAI, langue française).
+        app.logger.info("WhatsApp vocal: début transcription AssemblyAI")
+        transcription = voice._normaliser_transcription(voice._transcrire_assemblyai(source))
+        app.logger.info("WhatsApp vocal: transcription obtenue (%d caractères)", len(transcription or ""))
+        if voice._est_hallucination(transcription):
+            app.logger.warning("WhatsApp vocal: transcription rejetée comme vide ou non exploitable")
+            return jsonify({"erreur": "Transcription non exploitable."}), 422
+
+        app.logger.info("WhatsApp vocal: traitement Jarvis démarré")
+        reponse = jarvis.traiter_commande(transcription, retourner_reponse=True)
+        texte_reponse = _nettoyer_reponse_pulaar(str(reponse)).strip()
+        if not texte_reponse:
+            app.logger.error("WhatsApp vocal: Jarvis a renvoyé une réponse vide")
+            return jsonify({"erreur": "Jarvis n'a pas produit de réponse."}), 502
+        app.logger.info("WhatsApp vocal: réponse Jarvis prête (%d caractères)", len(texte_reponse))
+
+        # Utilise le TTS configuré dans la route habituelle (Daande Pulaar ou gTTS).
+        est_pulaar = bool(set(texte_reponse) & set("ɓɗƴŋɲñƁƊƳŊƝÑ")) or any(
+            m in texte_reponse.lower() for m in ("pulaar", "pulaaku", "fouta-toro", "jaaraama", "miɗo")
+        )
+        if est_pulaar:
+            app.logger.info("WhatsApp vocal: génération TTS Pulaar démarrée")
+            from core import client_pulaar as daande
+            tts = daande.prononcer_audio(texte_reponse, voiceName="Zephyr", style="lent")
+            if not tts.get("ok"):
+                app.logger.error("WhatsApp vocal: échec TTS Pulaar: %s", (tts.get("erreur") or {}).get("message", "erreur inconnue"))
+                return jsonify({"erreur": "Voix Pulaar indisponible."}), 503
+            audio_sortie = tts["donnees"]["wav_bytes"]
+            suffixe_sortie = ".wav"
+        else:
+            app.logger.info("WhatsApp vocal: génération TTS français démarrée")
+            audio_sortie = voice.generer_audio_gtts(texte_reponse).getvalue()
+            suffixe_sortie = ".mp3"
+        if not audio_sortie:
+            raise RuntimeError("Le TTS a renvoyé un fichier audio vide")
+        app.logger.info("WhatsApp vocal: TTS prêt (%d octets)", len(audio_sortie))
+
+        with tempfile.NamedTemporaryFile(suffix=suffixe_sortie, delete=False) as f:
+            f.write(audio_sortie)
+            source_tts = f.name
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".ogg", delete=False) as f:
+                resultat = f.name
+            conversion = subprocess.run(
+                ["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", source_tts,
+                 "-map_metadata", "-1", "-ac", "1", "-ar", "48000",
+                 "-c:a", "libopus", "-b:a", "32k", "-f", "ogg", resultat],
+                capture_output=True, timeout=45,
+            )
+            if conversion.returncode or os.path.getsize(resultat) < 100:
+                stderr = (conversion.stderr or b"").decode("utf-8", errors="replace")[:500]
+                app.logger.error("WhatsApp vocal: conversion Ogg/Opus échouée (code %s): %s", conversion.returncode, stderr)
+                return jsonify({"erreur": "Conversion audio WhatsApp impossible."}), 502
+            app.logger.info("WhatsApp vocal: conversion Ogg/Opus réussie (%d octets)", os.path.getsize(resultat))
+        finally:
+            if source_tts and os.path.exists(source_tts):
+                os.remove(source_tts)
+                source_tts = None
+
+        response = send_file(resultat, mimetype="audio/ogg", download_name="sam-sarr.ogg")
+        chemin_resultat = resultat
+        response.call_on_close(
+            lambda: os.path.exists(chemin_resultat) and os.remove(chemin_resultat)
+        )
+        resultat = None  # Le callback possède désormais le fichier de réponse.
+        app.logger.info("WhatsApp vocal: réponse audio Ogg prête à être remise au relais")
+        return response
+    except Exception as exc:
+        app.logger.exception("WhatsApp vocal: échec du traitement: %s", exc)
+        return jsonify({"erreur": "Traitement vocal indisponible."}), 502
+    finally:
+        for chemin in (source, source_tts, resultat):
+            if chemin and os.path.exists(chemin):
+                os.remove(chemin)
 
 
 @app.route("/chat", methods=["POST"])
