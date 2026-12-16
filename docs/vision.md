@@ -1,39 +1,43 @@
-# Vision de Sam Sarr
+# Vision et lecture d'écran de Sam Sarr
 
-## Fonctionnement
+## Lire mon écran : flux local
 
-Le bouton **📷 PHOTO** sélectionne une image dans la galerie ; **Caméra** demande au navigateur Android une capture via l'attribut `capture="environment"` (son affichage dépend du navigateur). L'aperçu peut être remplacé ou supprimé. JPEG, PNG et WebP jusqu'à 8 Mo sont acceptés. L'interface vérifie le type déclaré et le serveur vérifie à nouveau le type, la signature du fichier et la taille.
+Le bouton **Lire mon écran** lance le schéma `sam-sarr://capture` de l'application compagnon dans `android-screen-reader/`. Android affiche sa demande système MediaProjection. Refuser ou annuler ne transmet rien. Après acceptation, une notification laisse huit secondes pour afficher manuellement l'application cible ; MediaProjection prend une capture, puis est arrêté.
 
-`POST /api/vision/analyser` suit l'authentification web déjà en place (celle-ci est activée lorsque `JARVIS_WEB_PASSWORD` est défini) et exige toujours son jeton CSRF. Le serveur envoie les octets en mémoire au modèle Gemini par l'API multimodale, limite les requêtes à 10 analyses par minute et par adresse, par processus (configurable), puis libère les octets après la réponse. Aucun fichier temporaire ni image n'est conservé par l'application. La base garde l'échange texte et le résumé d'analyse pour les questions de suivi dans cette conversation.
+Le compagnon accepte uniquement un serveur HTTP loopback (`127.0.0.1` ou `localhost`) et un ticket aléatoire à usage unique, valable deux minutes. Il envoie un PNG en mémoire à Termux. Le serveur utilise Tesseract via stdin/stdout, ne crée aucun fichier d'image et ne sollicite aucune IA distante pour la lecture d'écran. Le texte reconnu et les rectangles de ses lignes sont ajoutés à la conversation et servent de contexte visuel à Jarvis pour les questions suivantes. Le cache OCR contient au plus 32 résultats texte et disparaît au redémarrage.
 
-Le chat texte continue d'utiliser son moteur Jarvis habituel. Lors d'une question ultérieure dans la conversation ayant une analyse, le résumé est fourni à Jarvis comme contexte visuel explicitement non fiable ; l'envoi d'une image ne déclenche aucune action sur le téléphone.
+Les clics, saisies et contrôles d'applications ne sont pas implémentés. Les protections Android (fenêtres sécurisées, contenu DRM) restent appliquées et peuvent apparaître noires dans la capture.
 
-## Fournisseur et coûts
+## Installation sur le Huawei POT-LX1 / Termux
 
-Le module appelle Gemini Developer API avec `GEMINI_API_KEY`, déjà utilisé comme fournisseur texte dans le projet. Le modèle par défaut est `gemini-3.5-flash-lite`; il peut être remplacé par `JARVIS_VISION_MODEL`. La page tarifaire officielle consultée le 13 décembre 2026 liste une offre gratuite pour les entrées texte/image/vidéo et les sorties standard de Gemini 2.5 Flash-Lite. Cette gratuité dépend des quotas, de la disponibilité régionale et de l'éligibilité du compte/projet ; Google signale que certains projets n'ont pas accès au palier gratuit. Le code n'active jamais la facturation payante et n'en a pas besoin pour envoyer une requête, mais il ne peut pas garantir que tout compte obtiendra une clé utilisable gratuitement. N'activez pas une facturation payante pour cette fonction. Google indique aussi que les données du palier gratuit peuvent servir à améliorer ses produits : n'envoyez pas d'image confidentielle sans accepter cette politique.
+1. Dans Termux, installer le moteur OCR et les données linguistiques :
 
-Sources : [tarifs Gemini API](https://ai.google.dev/gemini-api/docs/pricing), [guide officiel de compréhension multimodale](https://ai.google.dev/gemini-api/docs/get-started).
+   ```sh
+   pkg update
+   pkg install python tesseract tesseract-data-eng tesseract-data-fra
+   python -m pip install -r ~/Mon-Jarvis-ia/requirements.txt
+   ```
 
-## Configuration
+   Vérifier avec `tesseract --list-langs` que `eng` et `fra` sont listés.
 
-```env
-GEMINI_API_KEY=...             # obligatoire pour l'analyse réelle, conservée côté serveur
-JARVIS_VISION_MODEL=gemini-3.5-flash-lite  # facultatif
-JARVIS_VISION_MAX_PAR_MINUTE=10             # facultatif
-```
+2. Lancer le serveur web Jarvis en écoute locale (`JARVIS_WEB_HOST=127.0.0.1`, valeur par défaut) et ouvrir `http://127.0.0.1:5000` dans le navigateur du même téléphone. Le compagnon ne se connecte pas à un serveur distant ni à une adresse LAN.
 
-La clé doit rester dans l'environnement serveur, jamais dans le navigateur. Sans clé, les conversations textuelles restent disponibles et l'analyse retourne une erreur explicite. Les erreurs du fournisseur n'incluent pas son corps de réponse afin d'éviter la fuite de données sensibles.
+3. Construire l'application compagnon sur un ordinateur avec Android Studio/SDK (API 35) et JDK 17 : ouvrir `android-screen-reader/`, synchroniser Gradle, puis construire l'APK `app` en version debug. Aucune bibliothèque tierce n'est ajoutée au compagnon. Copier `app/build/outputs/apk/debug/app-debug.apk` sur le téléphone et l'installer. Sur EMUI, autoriser l'installation pour l'application de fichiers utilisée.
 
-## Android
+4. Recharger l'interface web. Toucher **Lire mon écran**, choisir l'application « Sam Sarr — Lecture d'écran » si Android le demande, puis accepter la boîte de dialogue système de capture. Le résultat OCR apparaît dans la conversation. Le statut indique erreur si le compagnon, le serveur local ou Tesseract est indisponible.
 
-Ouvrir l'interface dans le navigateur Android, se connecter si le mot de passe web est activé, choisir **📷 PHOTO** pour la galerie ou **Caméra** pour demander une capture, prévisualiser l'image et saisir éventuellement une question, puis envoyer avec la flèche. L'accès caméra dépend du navigateur et de ses autorisations ; HTTPS peut être requis pour les fonctions caméra selon le navigateur.
+## Analyse d'image choisie par l'utilisateur
 
-## Limites connues
+Le flux **Ajouter une pièce jointe → Choisir une image / Prendre une photo** reste distinct. Il valide les JPEG/PNG/WebP (8 Mo et 25 mégapixels maximum), puis appelle l'analyse Gemini configurée par le projet. Cette opération est distante et consomme le quota du fournisseur. Elle n'est jamais utilisée automatiquement comme repli de l'OCR écran. Les captures sensibles ne sont pas sauvegardées par le serveur.
 
-- Le fournisseur gratuit n'est pas garanti sans quota ni interruption ; aucun test ne contacte réellement Google.
-- Le compteur anti-abus est en mémoire et par processus, comme le limiteur de connexion existant ; il ne partage pas son état entre plusieurs workers.
-- Une seule image est envoyée par analyse ; le comparatif de deux images n'est pas encore exposé dans l'interface.
-- La caméra passe par le sélecteur du navigateur, sans flux caméra personnalisé.
-- Le Pulaar Fouta-Toro dépend des capacités linguistiques du modèle multimodal ; aucune qualité spécifique n'est garantie.
-- Les fichiers doivent être des JPEG, PNG ou WebP correctement signés ; SVG, GIF, HEIC et PDF ne sont pas pris en charge.
-- Le fournisseur reçoit l'image pour l'analyse selon ses conditions de service et de conservation ; le projet ne la stocke pas.
+La vision Gemini existante utilise `GEMINI_API_KEY` et `JARVIS_VISION_MODEL`; elle conserve le résumé texte de conversation pour les questions de suivi. La clé reste côté serveur. Aucun service payant n'est ajouté ou rendu obligatoire.
+
+## Limites et vérification
+
+- La compilation Android et l'exécution sur le Huawei doivent être effectuées sur un environnement équipé du SDK puis sur l'appareil ; aucun appareil Android n'est disponible dans cet environnement, donc le fonctionnement matériel n'est pas certifié ici.
+- L'accès local exige que navigateur et serveur Termux soient sur le même appareil, avec l'interface en HTTP loopback. Un proxy, un nom de domaine ou une ouverture LAN sont volontairement refusés par l'application compagnon.
+- Certains navigateurs peuvent bloquer le schéma personnalisé ; installer le compagnon et autoriser son ouverture est nécessaire.
+- Certaines versions EMUI peuvent arrêter Termux en arrière-plan ou restreindre le retour vers le navigateur.
+- Les protections de capture Android et des applications peuvent masquer leur contenu. Aucune tentative de contournement n'est réalisée.
+- La reconnaissance dépend des paquets de langues Tesseract disponibles pour Termux et de la lisibilité de l'écran.
+- Aucune interaction automatique avec les boutons n'est fournie.

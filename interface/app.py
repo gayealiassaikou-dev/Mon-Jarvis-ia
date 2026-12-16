@@ -31,7 +31,10 @@ from jarvis import Jarvis
 from voice_manager import VoiceManager
 from activity_tracker import ActivityTracker
 from interface.conversation_store import ConversationStore
-from core.vision import ErreurVision, TAILLE_MAX_IMAGE, analyser_image
+from core.vision import (
+    ErreurVision, TAILLE_MAX_IMAGE, analyser_image, lire_capture_localement,
+    vider_cache_ocr,
+)
 
 app = Flask(__name__)
 
@@ -66,6 +69,9 @@ _limite_connexions = {}
 _limite_verrou = threading.Lock()
 _limite_vision = {}
 _limite_vision_verrou = threading.Lock()
+_sessions_capture = {}
+_resultats_capture = {}
+_sessions_capture_verrou = threading.Lock()
 
 # Routes accessibles sans etre authentifie.
 _ENDPOINTS_PUBLICS = {
@@ -256,9 +262,21 @@ def _exiger_authentification():
             return jsonify({"erreur": "Accès refusé."}), 401
         return None
 
+    # Le compagnon n'a pas accès au cookie web : son ticket à usage unique fait
+    # office d'autorisation, mais uniquement depuis le loopback du téléphone.
+    if request.endpoint == "recevoir_capture_ecran":
+        if request.remote_addr not in ("127.0.0.1", "::1"):
+            return jsonify({"erreur": "Capture autorisée depuis le téléphone uniquement."}), 403
+        ticket = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+        with _sessions_capture_verrou:
+            autorise = _sessions_capture.get(ticket)
+        if not autorise or autorise["expire"] < time.monotonic():
+            return jsonify({"erreur": "Ticket de capture absent ou expiré."}), 401
+        return None
+
     # Politique CSRF unique pour toute mutation, egalement en mode local.
     # La route de connexion valide elle-meme le jeton avant examen du secret.
-    if request.method not in {"GET", "HEAD", "OPTIONS", "TRACE"} and request.endpoint != "connexion":
+    if request.method not in {"GET", "HEAD", "OPTIONS", "TRACE"} and request.endpoint not in {"connexion", "recevoir_capture_ecran"}:
         if not _csrf_valide():
             return jsonify({"erreur": "Jeton CSRF invalide ou absent."}), 400
 
@@ -881,6 +899,102 @@ def analyser_image_api():
     except Exception:
         app.logger.exception("Échec du traitement vision")
         return jsonify({"erreur": "Une erreur interne est survenue pendant l'analyse."}), 500
+
+
+@app.route("/api/ecran/session", methods=["POST"])
+def creer_session_capture_ecran():
+    """Crée un ticket éphémère à usage unique pour le compagnon Android local."""
+    if not _csrf_valide():
+        return jsonify({"erreur": "Jeton de sécurité invalide. Recharge la page."}), 400
+    donnees = request.get_json(silent=True) or {}
+    conversation_id = donnees.get("conversation_id")
+    if conversation_id and conversation_store.obtenir_conversation(conversation_id) is None:
+        return jsonify({"erreur": "Conversation introuvable."}), 404
+    ticket = secrets.token_urlsafe(32)
+    with _sessions_capture_verrou:
+        maintenant = time.monotonic()
+        _sessions_capture.clear()
+        _resultats_capture.clear()
+        _sessions_capture[ticket] = {
+            "expire": maintenant + 120,
+            "conversation_id": conversation_id,
+        }
+    return jsonify({"ticket": ticket, "url": request.host_url.rstrip("/")})
+
+
+@app.route("/api/ecran/capture", methods=["POST"])
+def recevoir_capture_ecran():
+    """Reçoit une capture ponctuelle du compagnon et effectue uniquement un OCR local."""
+    ticket = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()
+    with _sessions_capture_verrou:
+        session_capture = _sessions_capture.pop(ticket, None)
+    if not session_capture or session_capture["expire"] < time.monotonic():
+        return jsonify({"erreur": "Ticket de capture absent, expiré ou déjà utilisé."}), 401
+    if request.content_length and request.content_length > TAILLE_MAX_IMAGE + 4096:
+        return jsonify({"erreur": "Capture trop volumineuse (maximum : 8 Mo)."}), 413
+    contenu = request.stream.read(TAILLE_MAX_IMAGE + 1)
+    if len(contenu) > TAILLE_MAX_IMAGE:
+        return jsonify({"erreur": "Capture trop volumineuse (maximum : 8 Mo)."}), 413
+    mime = request.headers.get("Content-Type", "").split(";", 1)[0].strip()
+    try:
+        texte, depuis_cache = lire_capture_localement(contenu, mime)
+        resultat = (
+            "Texte reconnu sur l’écran :\n\n" + texte
+            if texte else "Aucun texte lisible détecté sur cette capture."
+        )
+        conversation_id = session_capture["conversation_id"]
+        if not conversation_id:
+            conversation_id = conversation_store.creer_conversation("Lire mon écran")["id"]
+        conversation_store.ajouter_message(conversation_id, "user", "Lire mon écran (OCR local)")
+        conversation_store.ajouter_message(conversation_id, "assistant", resultat)
+        conversation_store.enregistrer_contexte_image(conversation_id, resultat)
+        with _sessions_capture_verrou:
+            _resultats_capture[ticket] = {
+                "expire": time.monotonic() + 120,
+                "reponse": resultat,
+                "conversation_id": conversation_id,
+                "cache": depuis_cache,
+            }
+        return jsonify({
+            "reponse": resultat,
+            "conversation_id": conversation_id,
+            "cache": depuis_cache,
+            "analyse_distante": False,
+        })
+    except ErreurVision as erreur:
+        with _sessions_capture_verrou:
+            _resultats_capture[ticket] = {
+                "expire": time.monotonic() + 120,
+                "erreur": str(erreur),
+            }
+        return jsonify({"erreur": str(erreur)}), 400
+    except Exception:
+        app.logger.exception("Échec de la lecture locale de l'écran")
+        return jsonify({"erreur": "Erreur interne pendant la lecture OCR locale."}), 500
+
+
+@app.route("/api/ecran/resultat/<ticket>", methods=["GET"])
+def resultat_capture_ecran(ticket):
+    if not _csrf_valide():
+        return jsonify({"erreur": "Jeton de sécurité invalide."}), 400
+    with _sessions_capture_verrou:
+        resultat = _resultats_capture.pop(ticket, None)
+    if not resultat or resultat["expire"] < time.monotonic():
+        return jsonify({"pret": False}), 202
+    return jsonify({"pret": True, **resultat})
+
+
+@app.route("/api/ecran/contexte", methods=["DELETE"])
+def supprimer_contexte_ecran():
+    if not _csrf_valide():
+        return jsonify({"erreur": "Jeton de sécurité invalide."}), 400
+    donnees = request.get_json(silent=True) or {}
+    conversation_id = donnees.get("conversation_id")
+    if not isinstance(conversation_id, str) or conversation_store.obtenir_conversation(conversation_id) is None:
+        return jsonify({"erreur": "Conversation introuvable."}), 404
+    conversation_store.supprimer_contexte_image(conversation_id)
+    vider_cache_ocr()
+    return jsonify({"ok": True})
 
 
 @app.route("/conversations", methods=["GET"])

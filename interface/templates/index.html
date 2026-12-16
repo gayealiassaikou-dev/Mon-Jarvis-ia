@@ -99,6 +99,9 @@
         <button type="button" id="bouton-photo" class="bouton-photo" title="Choisir une image" hidden>📷 PHOTO</button>
         <button type="button" id="bouton-camera" class="bouton-camera" title="Prendre une photo" hidden>Caméra</button>
         <textarea id="champ" rows="1" placeholder="Pose ta question à Sam Sarr" autocomplete="off"></textarea>
+        <button type="button" id="lire-ecran" aria-label="Lire mon écran" title="Lire mon écran avec une capture ponctuelle">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM7 9h10M7 12h7M7 15h4"/><circle cx="18" cy="15" r="2"/></svg>
+        </button>
         <button type="button" id="micro" aria-label="Démarrer l'enregistrement" title="Parler à Sam Sarr">
             <svg viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="9" y="2" width="6" height="13" rx="3"></rect>
@@ -117,6 +120,7 @@ const champ = document.getElementById('champ');
 const formulaire = document.getElementById('formulaire');
 const envoi = document.getElementById('envoi');
 const micro = document.getElementById('micro');
+const lireEcran = document.getElementById('lire-ecran');
 const accueil = document.getElementById('accueil');
 const FENCE = String.fromCharCode(96).repeat(3);
 let occupe = false;
@@ -141,6 +145,82 @@ function _unlockAudio() {
 let confirmationVocaleEnAttente = false;
 let audioVocalEnCours = null;
 let derniereReponseSam = "";
+
+function etatEcran(texte) {
+    let statut = document.getElementById('etat-ecran');
+    if (!statut) {
+        statut = document.createElement('p');
+        statut.id = 'etat-ecran';
+        statut.setAttribute('role', 'status');
+        statut.className = 'etat-ecran';
+        formulaire.insertBefore(statut, formulaire.querySelector('.note'));
+    }
+    statut.textContent = texte;
+}
+
+async function lireMonEcran() {
+    if (occupe) return;
+    lireEcran.disabled = true;
+    etatEcran('Autorisation demandée : le compagnon Android va demander la permission de capture.');
+    try {
+        const r = await fetch('/api/ecran/session', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+            body: JSON.stringify({conversation_id: conversationActive || null})
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.erreur || 'Impossible de préparer la capture.');
+        const ticket = d.ticket;
+        etatEcran('En attente de l’autorisation Android. Après l’avoir acceptée, affiche l’application à lire dans les 8 secondes.');
+        const lien = 'sam-sarr://capture?base=' + encodeURIComponent(d.url) + '&ticket=' + encodeURIComponent(ticket);
+        window.location.href = lien;
+        const fin = Date.now() + 120000;
+        while (Date.now() < fin) {
+            await new Promise(resolve => setTimeout(resolve, 1200));
+            if (document.visibilityState === 'hidden') continue;
+            etatEcran('Capture en cours ou lecture OCR locale…');
+            const resultat = await fetch('/api/ecran/resultat/' + encodeURIComponent(ticket), {
+                headers: {'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content}, cache: 'no-store'
+            });
+            const contenu = await resultat.json();
+            if (contenu.pret) {
+                if (contenu.erreur) {
+                    etatEcran(contenu.erreur);
+                    return;
+                }
+                conversationActive = contenu.conversation_id;
+                try { localStorage.setItem('sam_sarr_conversation_id', conversationActive); } catch (e) {}
+                if (accueil) accueil.remove();
+                const zone = ajouterAssistant();
+                zone.innerHTML = markdown(contenu.reponse);
+                derniereReponseSam = contenu.reponse;
+                etatEcran('Lecture terminée : OCR local. Aucune image envoyée à une IA distante.');
+                const effacer = document.createElement('button');
+                effacer.type = 'button';
+                effacer.className = 'effacer-contexte-ecran';
+                effacer.textContent = 'Effacer le contexte visuel';
+                effacer.addEventListener('click', async () => {
+                    const suppression = await fetch('/api/ecran/contexte', {
+                        method: 'DELETE',
+                        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': document.querySelector('meta[name="csrf-token"]').content},
+                        body: JSON.stringify({conversation_id: conversationActive})
+                    });
+                    etatEcran(suppression.ok ? 'Contexte visuel effacé.' : 'Impossible d’effacer le contexte visuel.');
+                    effacer.remove();
+                });
+                document.getElementById('etat-ecran').after(effacer);
+                await chargerListeConversations();
+                return;
+            }
+        }
+        etatEcran('Capture annulée ou expirée. Aucune analyse distante effectuée.');
+    } catch (erreur) {
+        etatEcran(erreur.message || 'Erreur pendant la capture ou la lecture OCR.');
+    } finally {
+        lireEcran.disabled = false;
+    }
+}
+lireEcran.addEventListener('click', lireMonEcran);
 
 function echapper(t) {
     return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -438,14 +518,15 @@ document.getElementById('supprimer-photo').addEventListener('click', () => {
 
 async function envoyerPhoto(question) {
     if (occupe || !photoSelectionnee) return;
+    if (!window.confirm('Cette image sera envoyée au fournisseur Gemini pour une analyse distante et peut consommer son quota. Continuer ?')) return;
     occupe = true;
     envoi.disabled = true;
     if (accueil) accueil.remove();
     const texteUtilisateur = question || 'Analyse cette image.';
     ajouterUtilisateur('📷 ' + texteUtilisateur);
     const zone = ajouterAssistant();
-    zone.textContent = 'Analyse de l’image en cours…';
-    document.getElementById('etat-photo').textContent = 'Analyse en cours…';
+    zone.textContent = 'Envoi à Gemini : analyse distante en cours, quota susceptible d’être consommé…';
+    document.getElementById('etat-photo').textContent = 'Image envoyée au fournisseur distant. Cette analyse peut consommer le quota Gemini.';
     try {
         const formulaireImage = new FormData();
         formulaireImage.append('image', photoSelectionnee);

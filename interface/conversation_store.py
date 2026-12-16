@@ -154,3 +154,11 @@ class ConversationStore:
                 (identifiant,),
             ).fetchone()
         return ligne["summary"] if ligne else None
+
+    def supprimer_contexte_image(self, identifiant):
+        """Supprime le résumé OCR/vision associé à une conversation."""
+        with self.connexion() as db:
+            curseur = db.execute(
+                "DELETE FROM image_contexts WHERE conversation_id = ?", (identifiant,)
+            )
+        return curseur.rowcount > 0
