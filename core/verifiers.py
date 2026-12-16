@@ -34,6 +34,9 @@ OUTILS_LECTURE_INTERNE = frozenset({
 OUTILS_LECTURE_EXTERNE = frozenset({
     "github_lire_fichier",
     "github_lister_repos",
+    "github_compte", "github_depot", "github_arborescence",
+    "github_rechercher_fichier", "github_derniers_commits",
+    "lister_capacites_agents",
     "rechercher_web",
     "lire_pdf",
     "lire_page_web",

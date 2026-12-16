@@ -53,11 +53,16 @@ DESCRIPTIONS_OUTILS = {
         "Modifie le statut d'un projet."
     ),
     "github_lister_repos": (
-        "Liste les dépôts GitHub accessibles avec l'authentification locale."
+        "Interroge GitHub : dépôts privés accessibles si GITHUB_TOKEN est configuré, sinon dépôts publics de GITHUB_USERNAME."
     ),
     "github_lire_fichier": (
         "Lit un fichier présent dans un dépôt GitHub."
     ),
+    "github_compte": "Consulte l'identité GitHub via l'API, avec ou sans authentification.",
+    "github_depot": "Consulte les métadonnées fraîches d'un dépôt GitHub distant.",
+    "github_arborescence": "Parcourt les chemins distants du dépôt GitHub via Git Trees API.",
+    "github_rechercher_fichier": "Recherche un nom dans les chemins distants du dépôt GitHub.",
+    "github_derniers_commits": "Consulte les commits récents sur GitHub.",
     "github_ecrire_fichier": (
         "Crée ou modifie un fichier dans un dépôt GitHub."
     ),

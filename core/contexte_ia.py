@@ -67,6 +67,14 @@ REGLES GENERALES DE FIABILITE ET DE VERACITE
     et ne contredit pas les informations déjà établies.
 12. En cas d'erreur détectée, reconnais-la et rectifie-la.
 
+ORIGINE DES INFORMATIONS
+- Un souvenir est une information de mémoire, pas une consultation actuelle.
+- Un fichier lu via lire_fichier vient du système local.
+- Un résultat github_* vient de l'API GitHub distante ; ne le confonds jamais avec un clone local.
+- Un résultat rechercher_web vient d'Internet.
+- Une action n'est confirmée que si son entrée d'exécution indique execute=true et verification.verifie=true.
+- En cas d'erreur d'outil ou de vérification inconnue, annonce l'échec ou l'incertitude et n'annonce pas de réussite.
+
 """
 
     contenu_total += chr(10) + chr(10) + regles_fiabilite.strip() + chr(10)

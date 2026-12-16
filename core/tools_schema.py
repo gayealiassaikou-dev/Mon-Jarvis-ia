@@ -12,6 +12,8 @@ from core.tools import (
     lister_projets, lister_taches, terminer_tache, supprimer_tache,
     supprimer_projet, modifier_statut_projet, github_lister_repos,
     github_lire_fichier, github_ecrire_fichier, github_creer_repo,
+    github_compte, github_depot, github_arborescence,
+    github_rechercher_fichier, github_derniers_commits,
     lire_etat_projets_taches,
 )
 from core.music_manager import gerer_musique
@@ -471,6 +473,9 @@ OUTILS_LECTURE_SEULE = frozenset({
     "obtenir_projet_actif",
     "rechercher_web", "rechercher_souvenir",
     "github_lister_repos", "github_lire_fichier", "lire_pdf", "lire_page_web",
+    "github_compte", "github_depot", "github_arborescence",
+    "github_rechercher_fichier", "github_derniers_commits",
+    "lister_capacites_agents",
     "analyser_projet", "git_statut", "git_diff", "git_log",
 })
 
@@ -715,3 +720,25 @@ OUTILS.append({
     },
 })
 FONCTIONS_DISPONIBLES["git_log"] = git_log
+
+# Consultation GitHub REST : les résultats sont explicitement distants.
+_SCHEMAS_GITHUB = [
+    ("github_compte", "Identite GitHub distante configuree (authentifiee si token present).", {} , []),
+    ("github_depot", "Informations actuelles d'un depot GitHub distant.", {"repo": {"type": "string"}}, ["repo"]),
+    ("github_arborescence", "Liste fichiers et dossiers de l'arborescence d'un depot GitHub distant.", {"repo": {"type": "string"}, "chemin": {"type": "string"}}, ["repo"]),
+    ("github_rechercher_fichier", "Recherche un nom dans les chemins du depot GitHub distant.", {"repo": {"type": "string"}, "nom": {"type": "string"}}, ["repo", "nom"]),
+    ("github_derniers_commits", "Consulte les derniers commits d'un depot GitHub distant.", {"repo": {"type": "string"}, "nombre": {"type": "integer"}}, ["repo"]),
+]
+for _nom, _description, _props, _required in _SCHEMAS_GITHUB:
+    OUTILS.append({"type": "function", "function": {"name": _nom, "description": _description,
+        "parameters": {"type": "object", "properties": _props, "required": _required}}})
+FONCTIONS_DISPONIBLES.update({"github_compte": github_compte, "github_depot": github_depot,
+    "github_arborescence": github_arborescence, "github_rechercher_fichier": github_rechercher_fichier,
+    "github_derniers_commits": github_derniers_commits})
+
+from core.agent_capabilities import lister_capacites_agents
+OUTILS.append({"type": "function", "function": {"name": "lister_capacites_agents",
+    "description": "Indique, pour chaque agent, les outils autorisés et réellement exécutables dans le registre courant.",
+    "parameters": {"type": "object", "properties": {"agent": {"type": "string"}}, "required": []}}})
+FONCTIONS_DISPONIBLES["lister_capacites_agents"] = lister_capacites_agents
+OUTILS_GEMINI = _convertir_outils_gemini(OUTILS)

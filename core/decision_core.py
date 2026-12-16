@@ -1,5 +1,6 @@
 """Moteur de decision principal - extrait de decision_engine.py."""
 import json
+import unicodedata
 from core import reasoning
 from core.agent_permissions import filtrer_outils
 
@@ -242,6 +243,17 @@ class DecisionCoreMixin:
                 terme in demande_min
                 for terme in ("github", "git hub", "repository", "dépôt github", "depot github")
             )
+            demande_capacites = any(x in demande_min for x in (
+                "agents disposent", "capacites des agents", "capacités des agents",
+                "quel agent peut", "outils reels des agents", "outils réellement disponibles",
+            ))
+            if demande_capacites and "11_gestionnaire_outils_ia" in liste_agents:
+                agent = "11_gestionnaire_outils_ia"
+            if not demande_github and historique:
+                try:
+                    demande_github = "github" in str(historique[-4:]).casefold()
+                except (TypeError, IndexError):
+                    pass
             if demande_github and "01_developpeur" in liste_agents:
                 agent = "01_developpeur"
 
@@ -284,7 +296,29 @@ class DecisionCoreMixin:
             # Une demande explicite GitHub doit au minimum pouvoir lister
             # les dépôts ; l'outil reste soumis aux permissions de l'agent.
             if demande_github:
-                requis = filtrer_outils(agent, ["github_lister_repos"])
+                texte_github = unicodedata.normalize("NFKD", demande_min)
+                texte_github = "".join(c for c in texte_github if not unicodedata.combining(c))
+                if any(x in texte_github for x in ("arborescence", "parcours", "fichiers et dossiers", "structure du depot")):
+                    outils_github = ["github_arborescence"]
+                elif any(x in texte_github for x in ("cherche le fichier", "trouve le fichier", "rechercher un fichier", "fichiers lies")):
+                    outils_github = ["github_rechercher_fichier"]
+                elif any(x in texte_github for x in ("lis-moi", "lis moi", "lire le fichier", "lis le fichier", "contenu du fichier")):
+                    outils_github = ["github_lire_fichier"]
+                elif any(x in texte_github for x in ("combien de depot", "combien de repo", "liste mes depot", "liste les depot", "mes projets github")):
+                    outils_github = ["github_lister_repos"]
+                elif "commit" in texte_github:
+                    outils_github = ["github_derniers_commits"]
+                elif "compte github" in texte_github:
+                    outils_github = ["github_compte"]
+                elif "depot" in texte_github or "repo" in texte_github:
+                    outils_github = ["github_depot"]
+                else:
+                    outils_github = ["github_lister_repos"]
+                requis = filtrer_outils(agent, outils_github)
+                outils = list(dict.fromkeys(outils + requis))
+
+            if demande_capacites:
+                requis = filtrer_outils(agent, ["lister_capacites_agents"])
                 outils = list(dict.fromkeys(outils + requis))
 
             demande_min = str(demande).casefold()

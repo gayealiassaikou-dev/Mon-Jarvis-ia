@@ -309,6 +309,13 @@ class AIEngine(AIProvidersMixin, VerifiersMixin):
 
         return {
             "outil": nom_fonction,
+            "source": (
+                "memoire" if nom_fonction in {"memoriser_info", "rechercher_souvenir"}
+                else "github" if nom_fonction.startswith("github_")
+                else "internet" if nom_fonction in {"rechercher_web", "lire_page_web"}
+                else "local" if nom_fonction in {"lire_fichier", "lister_fichiers", "git_statut", "git_diff", "git_log"}
+                else "execution_outil"
+            ),
             "arguments": arguments,
             "statut": statut,
             "disponible": bool(disponible),

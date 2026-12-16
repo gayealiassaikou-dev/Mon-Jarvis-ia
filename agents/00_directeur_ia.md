@@ -39,23 +39,9 @@ Pour chaque mission :
 - Assistant Vocal IA
 - Gestionnaire des Outils IA
 
-## Outils disponibles
+## Outils opérationnels
 
-- ChatGPT
-- Claude
-- Gemini
-- Hermes
-- GitHub
-- Python
-- VS Code
-- Termux
-- Web
-- Penpot
-- Canva
-- Google AI Studio
-- Lovable
-- Supabase
-- APIs
+Les outils réellement exécutables sont ceux enregistrés dans `core/tools_schema.py` et autorisés dans `core/agent_permissions.py`. Les noms de fournisseurs, éditeurs et services externes ne constituent pas à eux seuls des intégrations. Le routage est calculé par `DecisionEngine`; les appels passent par `AIEngine` et chaque résultat est contrôlé.
 
 ## Règles
 

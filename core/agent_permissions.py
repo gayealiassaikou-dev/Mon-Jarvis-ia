@@ -7,6 +7,8 @@ TOUS_LES_OUTILS = [
     "creer_projet", "ajouter_tache", "lister_projets", "lister_taches",
     "terminer_tache", "supprimer_tache", "supprimer_projet", "modifier_statut_projet",
     "github_lister_repos", "github_lire_fichier", "github_ecrire_fichier", "github_creer_repo",
+    "github_compte", "github_depot", "github_arborescence", "github_rechercher_fichier", "github_derniers_commits",
+    "lister_capacites_agents",
     "memoriser_info", "rechercher_souvenir", "executer_tests_python",
     "executer_tests_node",
     "lire_batterie", "regler_volume", "lampe_torche",
@@ -23,6 +25,7 @@ PERMISSIONS_AGENTS = {
         "lire_fichier", "ecrire_fichier", "supprimer_fichier", "supprimer_dossier",
         "lister_fichiers", "creer_dossier",
         "github_lister_repos", "github_lire_fichier", "github_ecrire_fichier", "github_creer_repo",
+        "github_compte", "github_depot", "github_arborescence", "github_rechercher_fichier", "github_derniers_commits",
         "lire_pdf", "lire_page_web", "creer_site_web", "obtenir_projet_actif", "executer_programme_python", "reparer_syntaxe_python", "diagnostiquer_code_python", "analyser_erreur_python", "corriger_code_python",
         "analyser_projet", "git_statut", "git_diff", "git_log"
     ],
@@ -32,7 +35,9 @@ PERMISSIONS_AGENTS = {
     ],
 
     "03_recherche": [
-        "rechercher_web", "lire_fichier", "lister_fichiers", "lire_pdf", "lire_page_web"
+        "rechercher_web", "lire_fichier", "lister_fichiers", "lire_pdf", "lire_page_web",
+        "github_lister_repos", "github_lire_fichier", "github_compte", "github_depot",
+        "github_arborescence", "github_rechercher_fichier", "github_derniers_commits",
     ],
 
     "04_business": [
@@ -43,6 +48,7 @@ PERMISSIONS_AGENTS = {
     "05_architecte_ia": [
         "lire_fichier", "lister_fichiers", "creer_dossier",
         "github_lister_repos", "github_lire_fichier", "obtenir_projet_actif",
+        "github_compte", "github_depot", "github_arborescence", "github_rechercher_fichier", "github_derniers_commits",
         "analyser_projet", "generer_documentation", "git_statut", "git_log"
     ],
 
@@ -54,6 +60,7 @@ PERMISSIONS_AGENTS = {
     "07_automatisation_ia": [
         "lire_fichier", "ecrire_fichier", "lister_fichiers", "creer_dossier",
         "github_lister_repos", "github_lire_fichier", "github_ecrire_fichier", "github_creer_repo",
+        "github_compte", "github_depot", "github_arborescence", "github_rechercher_fichier", "github_derniers_commits",
         "creer_projet", "ajouter_tache",
         "terminer_tache", "supprimer_tache", "supprimer_projet", "modifier_statut_projet"
     ],
@@ -79,6 +86,7 @@ PERMISSIONS_AGENTS = {
         "memoriser_info", "rechercher_souvenir",
         "executer_tests_python", "executer_tests_node",
         "diagnostiquer_code_python"
+        , "lister_capacites_agents"
     ],
 
     "12_documentation_ia": [

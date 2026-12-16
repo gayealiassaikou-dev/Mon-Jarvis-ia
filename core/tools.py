@@ -26,6 +26,8 @@ from core.tools_github import (  # noqa: F401
     _github_resoudre_repo, _github_entetes, _github_message_erreur,
     github_lire_fichier_original_en_ligne, github_lire_fichier,
     github_ecrire_fichier_original_en_ligne, github_ecrire_fichier,
+    github_compte, github_depot, github_arborescence,
+    github_rechercher_fichier, github_derniers_commits,
 )
 
 from core.tools_projets import (  # noqa: F401

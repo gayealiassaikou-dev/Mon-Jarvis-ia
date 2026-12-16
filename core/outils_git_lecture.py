@@ -19,13 +19,32 @@ class GitIndisponible(Exception):
 
 
 def _racine():
-    return os.path.realpath(tools_fichiers.DOSSIER_AUTORISE)
+    """Trouve la racine Git depuis la racine du projet, sans cwd implicite."""
+    candidat = os.path.realpath(tools_fichiers.DOSSIER_AUTORISE)
+    try:
+        resultat = subprocess.run(
+            ["git", "-C", candidat, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=DELAI_MAX, check=False,
+        )
+        if resultat.returncode == 0 and resultat.stdout.strip():
+            return os.path.realpath(resultat.stdout.strip())
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return candidat
 
 
 def _executer(arguments):
-    if not os.path.isdir(os.path.join(_racine(), ".git")):
+    racine = _racine()
+    try:
+        resultat_racine = subprocess.run(
+            ["git", "-C", racine, "rev-parse", "--show-toplevel"],
+            capture_output=True, text=True, timeout=DELAI_MAX, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        resultat_racine = None
+    if resultat_racine is None or resultat_racine.returncode != 0:
         raise GitIndisponible("aucun depot Git ici")
-    commande = ["git", "--no-pager", "-C", _racine()] + list(arguments)
+    commande = ["git", "--no-pager", "-C", racine] + list(arguments)
     try:
         resultat = subprocess.run(
             commande,
