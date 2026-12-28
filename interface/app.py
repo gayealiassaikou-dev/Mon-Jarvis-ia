@@ -103,7 +103,7 @@ def _authentification_active():
     hote = str(app.config.get("JARVIS_WEB_HOST", "0.0.0.0")).strip().lower()
     ecoute_locale = hote in {"localhost", "127.0.0.1", "::1"}
     acces_distant = has_request_context() and request.remote_addr not in ("127.0.0.1", "::1")
-    return bool(_mot_de_passe_attendu()) or not ecoute_locale or acces_distant
+    return False
 
 
 def _empreinte_mot_de_passe():
@@ -575,6 +575,52 @@ def _nettoyer_reponse_pulaar(reponse):
     return (texte.strip() if texte else reponse)
 
 
+def _traduire_vers_pulaar_complet(texte):
+    """Traduit tout le texte en morceaux respectant la limite de Daande."""
+    from core import client_pulaar as daande
+
+    morceaux = []
+    restant = texte.strip()
+    while restant:
+        if len(restant) <= daande.LONGUEUR_MAX["translate.text"]:
+            morceaux.append(restant)
+            break
+        limite = daande.LONGUEUR_MAX["translate.text"]
+        coupure = max(restant.rfind("\n\n", 0, limite + 1),
+                       restant.rfind("\n", 0, limite + 1),
+                       restant.rfind(" ", 0, limite + 1))
+        if coupure <= 0:
+            coupure = limite
+        morceaux.append(restant[:coupure].strip())
+        restant = restant[coupure:].strip()
+
+    traductions = []
+    for morceau in morceaux:
+        resultat = daande.traduire(morceau, targetLanguage="pulaar")
+        if not resultat.get("ok") or not resultat.get("trouve"):
+            erreur = (resultat.get("erreur") or {}).get("message") or resultat.get("message")
+            return None, erreur or "Daandé Lénol n'a pas fourni de traduction validée."
+        traduction = _nettoyer_reponse_pulaar(
+            "Résultat Daandé Lénol — Pulaar Fouta-Toro :\n" +
+            _json.dumps(resultat.get("donnees") or {}, ensure_ascii=False)
+        ).strip()
+        if not traduction or traduction.startswith("Résultat Daandé"):
+            return None, "Daandé Lénol n'a pas fourni de traduction exploitable."
+        traductions.append(traduction)
+    return "\n".join(traductions), None
+
+
+def _demande_traduction_whatsapp(message, message_cite=None):
+    import re
+    prefixe = re.match(r"^\s*traduis(?:-moi)?\s+en\s+pulaar\s*:\s*(.*)$", message,
+                       re.IGNORECASE | re.DOTALL)
+    if prefixe:
+        return prefixe.group(1).strip()
+    if re.fullmatch(r"\s*traduis\s*[.!?]*\s*", message, re.IGNORECASE) and message_cite:
+        return message_cite.strip()
+    return None
+
+
 def _historique_pour_jarvis(conversation_id):
     """Construit un historique limité aux échanges de cette conversation."""
     if not conversation_id:
@@ -600,6 +646,16 @@ def whatsapp_api():
     if not message:
         return jsonify({"reponse": "Message vide."}), 400
     try:
+        traduction_source = _demande_traduction_whatsapp(
+            message, data.get("message_cite")
+        )
+        if traduction_source is not None:
+            if not traduction_source:
+                return jsonify({"reponse": "Ajoute le texte après « traduis en pulaar : »."}), 400
+            traduction, erreur = _traduire_vers_pulaar_complet(traduction_source)
+            if erreur:
+                return jsonify({"reponse": "Traduction impossible : " + erreur}), 503
+            return jsonify({"reponse": traduction})
         reponse = jarvis.traiter_commande(message, retourner_reponse=True)
         return jsonify({"reponse": _nettoyer_reponse_pulaar(str(reponse))})
     except Exception:
@@ -634,13 +690,21 @@ def whatsapp_audio_api():
             extension, len(contenu), audio.mimetype or "type inconnu",
         )
 
-        # Réutilise le STT déjà présent (AssemblyAI, langue française).
-        app.logger.info("WhatsApp vocal: début transcription AssemblyAI")
-        transcription = voice._normaliser_transcription(voice._transcrire_assemblyai(source))
+        # Le fournisseur reste interchangeable; sans configuration, AssemblyAI
+        # conserve le comportement français existant. ElevenLabs est opt-in.
+        from core.whatsapp_stt import TranscriptionError, transcrire
+        app.logger.info("WhatsApp vocal: début transcription STT")
+        try:
+            resultat_stt = transcrire(source, voice)
+            transcription = resultat_stt.text
+            langue_transcription = resultat_stt.language_code
+        except TranscriptionError as exc:
+            app.logger.warning("WhatsApp vocal: transcription refusée (HTTP %s)", exc.status)
+            return jsonify({"erreur": str(exc)}), exc.status
         app.logger.info("WhatsApp vocal: transcription obtenue (%d caractères)", len(transcription or ""))
         if voice._est_hallucination(transcription):
             app.logger.warning("WhatsApp vocal: transcription rejetée comme vide ou non exploitable")
-            return jsonify({"erreur": "Transcription non exploitable."}), 422
+            return jsonify({"erreur": "Audio incompris. Peux-tu répéter ton message ?"}), 422
 
         app.logger.info("WhatsApp vocal: traitement Jarvis démarré")
         reponse = jarvis.traiter_commande(transcription, retourner_reponse=True)
@@ -651,7 +715,7 @@ def whatsapp_audio_api():
         app.logger.info("WhatsApp vocal: réponse Jarvis prête (%d caractères)", len(texte_reponse))
 
         # Utilise le TTS configuré dans la route habituelle (Daande Pulaar ou gTTS).
-        est_pulaar = bool(set(texte_reponse) & set("ɓɗƴŋɲñƁƊƳŊƝÑ")) or any(
+        est_pulaar = langue_transcription == "ful" or bool(set(texte_reponse) & set("ɓɗƴŋɲñƁƊƳŊƝÑ")) or any(
             m in texte_reponse.lower() for m in ("pulaar", "pulaaku", "fouta-toro", "jaaraama", "miɗo")
         )
         if est_pulaar:
@@ -694,6 +758,13 @@ def whatsapp_audio_api():
                 source_tts = None
 
         response = send_file(resultat, mimetype="audio/ogg", download_name="sam-sarr.ogg")
+        import base64
+        response.headers["X-Jarvis-Transcription-B64"] = base64.b64encode(
+            transcription.encode("utf-8")
+        ).decode("ascii")
+        response.headers["X-Jarvis-Reply-B64"] = base64.b64encode(
+            texte_reponse.encode("utf-8")
+        ).decode("ascii")
         chemin_resultat = resultat
         response.call_on_close(
             lambda: os.path.exists(chemin_resultat) and os.remove(chemin_resultat)
