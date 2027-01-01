@@ -144,6 +144,37 @@ class TestGeminiOutils(unittest.TestCase):
         self.assertEqual(self.payloads[0]["toolConfig"]["functionCallingConfig"]["mode"], "ANY")
         self.assertEqual(self.payloads[1]["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
 
+    def test_appel_ecrire_fichier_imprime_est_recupere_sans_eval(self):
+        texte_appel = 'ecrire_fichier("espace_travail/gemini_recupere.txt", "ok")'
+        faux = self.faux_post([
+            reponse_gemini_texte(texte_appel),
+            reponse_gemini_texte("Fichier écrit."),
+        ])
+        appels = []
+        self.moteur.outils_autorises = ["ecrire_fichier"]
+        self.moteur.mode_action = True
+        with patch.object(providers.requests, "post", faux), \
+                patch.object(self.moteur, "_executer_outil",
+                             side_effect=lambda nom, args: appels.append((nom, args)) or "ok"):
+            texte = self.moteur._demander_gemini("ecris le fichier")
+        self.assertEqual(texte, "Fichier écrit.")
+        self.assertEqual(appels, [("ecrire_fichier", {
+            "chemin": "espace_travail/gemini_recupere.txt", "contenu": "ok"
+        })])
+
+    def test_texte_libre_avec_code_est_refuse_sans_execution(self):
+        texte = 'ecrire_fichier("x", open("/etc/passwd").read())'
+        faux = self.faux_post([reponse_gemini_texte(texte)])
+        appels = []
+        self.moteur.outils_autorises = ["ecrire_fichier"]
+        self.moteur.mode_action = True
+        with patch.object(providers.requests, "post", faux), \
+                patch.object(self.moteur, "_executer_outil",
+                             side_effect=lambda *args: appels.append(args)):
+            with self.assertRaisesRegex(Exception, "au lieu d'appeler un outil"):
+                self.moteur._demander_gemini("ecris le fichier")
+        self.assertEqual(appels, [])
+
     def test_reponse_gemini_vide_est_remontee_comme_echec(self):
         faux = FausseReponse({
             "candidates": [{

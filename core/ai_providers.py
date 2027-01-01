@@ -1,11 +1,12 @@
 """Couche API multi-providers pour Jarvis - extrait de ai_engine.py."""
+import ast
 import json
 import os
 import time
 
 import requests
 
-from core.tools_schema import OUTILS_GEMINI, _convertir_outils_gemini
+from core.tools_schema import OUTILS, _convertir_outils_gemini
 from core.ai_router import CleFournisseurAbsente, masquer_secrets
 
 
@@ -87,6 +88,48 @@ class AIProvidersMixin:
             time.sleep(attente + 1)
             reponse = requests.post(url, headers=headers, json=payload, timeout=timeout)
         return reponse
+
+    def _recuperer_appel_outil_depuis_texte_gemini(self, texte):
+        """Accepte uniquement une expression d'outil stricte, sans eval.
+
+        Certains retours Gemini impriment l'appel au lieu d'émettre un
+        functionCall. L'AST est limité à un appel direct avec des constantes;
+        aucun code ni expression du modèle n'est évalué.
+        """
+        try:
+            arbre = ast.parse(texte.strip(), mode="eval").body
+        except (SyntaxError, ValueError, TypeError):
+            return None
+        if not isinstance(arbre, ast.Call) or not isinstance(arbre.func, ast.Name):
+            return None
+        nom = arbre.func.id
+        autorises = getattr(self, "outils_autorises", None) or []
+        if nom not in autorises:
+            return None
+        if any(isinstance(arg, ast.Starred) for arg in arbre.args):
+            return None
+        arguments = {}
+        declaration = next((
+            item.get("function", {}) for item in OUTILS
+            if item.get("function", {}).get("name") == nom
+        ), {})
+        noms_arguments = list(
+            (declaration.get("parameters", {}).get("properties") or {}).keys()
+        )
+        try:
+            for index, arg in enumerate(arbre.args):
+                if index >= len(noms_arguments):
+                    return None
+                arguments[noms_arguments[index]] = ast.literal_eval(arg)
+            for mot in arbre.keywords:
+                if mot.arg is None or mot.arg in arguments:
+                    return None
+                arguments[mot.arg] = ast.literal_eval(mot.value)
+        except (ValueError, TypeError):
+            return None
+        if not arguments:
+            return None
+        return nom, arguments
 
     def _appeler_openai_compatible(
     self,
@@ -494,9 +537,29 @@ class AIProvidersMixin:
                 # la reponse finale. Le routeur essaie alors un autre
                 # fournisseur (aucune action n'a encore ete engagee).
                 if self.mode_action and iteration == 0:
-                    raise Exception(
-                        "Gemini a repondu en texte au lieu d'appeler un outil."
+                    appel_texte = self._recuperer_appel_outil_depuis_texte_gemini(
+                        "".join(textes)
                     )
+                    if appel_texte is None:
+                        raise Exception(
+                            "Gemini a repondu en texte au lieu d'appeler un outil."
+                        )
+                    nom_fonction, arguments = appel_texte
+                    resultat = self._executer_outil(nom_fonction, arguments)
+                    contents.append({
+                        "role": "model",
+                        "parts": [{"functionCall": {
+                            "name": nom_fonction, "args": arguments
+                        }}],
+                    })
+                    contents.append({"role": "user", "parts": [{
+                        "functionResponse": {
+                            "name": nom_fonction,
+                            "response": {"resultat": str(resultat)},
+                        }
+                    }]})
+                    payload["contents"] = contents
+                    continue
 
                 reponse_texte = "".join(textes)
                 if not reponse_texte.strip():
