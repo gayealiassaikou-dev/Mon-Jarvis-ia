@@ -105,6 +105,10 @@ def _message_mission(resultat, projet):
         )
 
     raison = resultat.get("raison") or "etape %s en echec" % resultat.get("etape")
+    details = resultat.get("details") or {}
+    sortie_erreur = details.get("erreur") or details.get("sortie")
+    if sortie_erreur:
+        raison += "\nErreur Python :\n" + str(sortie_erreur)[:2000]
     return (
         "Mission autonome bloquee pour le projet %s : %s. Rien n'a ete "
         "presente comme termine sans preuve." % (projet, raison)

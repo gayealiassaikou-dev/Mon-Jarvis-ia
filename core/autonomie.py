@@ -590,6 +590,10 @@ class SuperviseurAutonome:
             "etape": etape,
             "autorisation_requise": False,
             "journal": self.journal.chemin,
+            "details": (
+                (self.etat.get("etapes", {}).get(etape) or {}).get("details", {})
+                if etape else {}
+            ),
             "preuves": list(self.etat.get("preuves", [])),
             "etapes": {
                 nom: valeur.get("statut")

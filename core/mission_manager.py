@@ -301,6 +301,34 @@ class MissionManager:
         return f"Mission {mission_id} introuvable."
 
     @_verrouille
+    def reinitialiser_sous_tache_bloquee(self, mission_id, sous_tache_id):
+        """Prepare au rejeu une seule sous-tache bloquee de la mission cible."""
+        donnees = self._charger()
+        for mission in donnees["missions"]:
+            if mission.get("id") != mission_id:
+                continue
+            taches = mission.get("sous_taches", [])
+            par_id = {t.get("id"): t for t in taches}
+            tache = par_id.get(sous_tache_id)
+            if not tache or tache.get("statut") != "bloquee":
+                return False
+            if any(par_id.get(dep, {}).get("statut") != "terminee"
+                   for dep in tache.get("dependances", [])):
+                return False
+            tache["statut"] = "nouvelle"
+            tache["resultat"] = None
+            tache["erreur"] = None
+            tache["date_maj"] = datetime.now().isoformat(timespec="seconds")
+            mission["date_maj"] = tache["date_maj"]
+            mission.setdefault("journal", []).append({
+                "evenement": "sous_tache_reinitialisee", "sous_tache": sous_tache_id,
+                "date": tache["date_maj"],
+            })
+            self._sauvegarder(donnees)
+            return True
+        return False
+
+    @_verrouille
     def purger(self, jours=7):
         """Archive les missions terminees/annulees de plus de N jours."""
         from datetime import datetime, timedelta

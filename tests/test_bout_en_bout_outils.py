@@ -51,6 +51,7 @@ class TestBoutEnBoutOutils(unittest.TestCase):
         self.moteur = moteur.AIEngine()
         self.vm = ValidationManager(FauxLogger())
         self.appels = []
+        self.payloads = []
 
     def outil_qui_cree(self, chemin):
         self.appels.append(chemin)
@@ -65,6 +66,7 @@ class TestBoutEnBoutOutils(unittest.TestCase):
         suite = iter(reponses)
 
         def faux_post(*args, **kwargs):
+            self.payloads.append(kwargs.get("json", args[2] if len(args) > 2 else None))
             return FausseReponse(next(suite))
 
         self.moteur.derniers_resultats_outils = []
@@ -91,6 +93,8 @@ class TestBoutEnBoutOutils(unittest.TestCase):
         )
         resultats = self.moteur.derniers_resultats_outils
         self.assertEqual(len(resultats), 1)
+        self.assertEqual(self.payloads[0]["tool_choice"], "required")
+        self.assertEqual(self.payloads[1]["tool_choice"], "auto")
         self.assertEqual(resultats[0].get("statut"), "succes")
         self.assertTrue(resultats[0]["verification"]["verifie"])
         self.assertTrue(os.path.isdir(self.chemin))

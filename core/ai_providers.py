@@ -164,8 +164,13 @@ class AIProvidersMixin:
             if outils:
                 payload["tools"] = outils
 
-                if mode_action and iteration == 0:
-                    payload["tool_choice"] = "required"
+                if mode_action:
+                    # Groq peut traiter l'absence de choix explicite comme
+                    # ``none`` dans le tour qui suit un tool call. Autoriser
+                    # explicitement ce tour permet au modele de conclure.
+                    payload["tool_choice"] = (
+                        "required" if iteration == 0 else "auto"
+                    )
             reponse = self._post_avec_reessai_429(url, headers, payload, timeout)
             # Certains modeles repondent en texte alors que l'outil est impose :
             # l'API refuse alors la reponse (HTTP 400, tool_use_failed).
@@ -493,6 +498,18 @@ class AIProvidersMixin:
                         "Gemini a repondu en texte au lieu d'appeler un outil."
                     )
 
-                return "".join(textes)
+                reponse_texte = "".join(textes)
+                if not reponse_texte.strip():
+                    raison = data.get("promptFeedback", {}).get(
+                        "blockReason"
+                    )
+                    detail = (
+                        f" (prompt bloque : {raison})" if raison else ""
+                    )
+                    raise Exception(
+                        "Gemini a renvoye une reponse vide" + detail + "."
+                    )
+
+                return reponse_texte
 
         raise Exception("Trop d'appels d'outils enchaines (Gemini).")

@@ -144,6 +144,16 @@ class TestGeminiOutils(unittest.TestCase):
         self.assertEqual(self.payloads[0]["toolConfig"]["functionCallingConfig"]["mode"], "ANY")
         self.assertEqual(self.payloads[1]["toolConfig"]["functionCallingConfig"]["mode"], "AUTO")
 
+    def test_reponse_gemini_vide_est_remontee_comme_echec(self):
+        faux = FausseReponse({
+            "candidates": [{
+                "content": {"role": "model", "parts": []}
+            }]
+        })
+        with patch.object(providers.requests, "post", self.faux_post([faux])):
+            with self.assertRaisesRegex(Exception, "Gemini a renvoye une reponse vide"):
+                self.moteur._demander_gemini("bonjour")
+
 
 if __name__ == "__main__":
     unittest.main()

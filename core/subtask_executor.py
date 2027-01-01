@@ -69,6 +69,26 @@ def _outils_en_echec(nouveaux_outils):
     return any(_outil_en_echec(entree) for entree in (nouveaux_outils or []))
 
 
+def _erreur_python_demandee(objectif, reponse, nouveaux_outils):
+    """Accepte une erreur Python comme resultat seulement si elle est demandee et prouvee."""
+    import unicodedata
+    objectif_normalise = "".join(
+        c for c in unicodedata.normalize("NFKD", str(objectif or "").lower())
+        if not unicodedata.combining(c)
+    )
+    demande_affichage = any(mot in objectif_normalise for mot in (
+        "affiche l'erreur", "afficher l'erreur", "montre l'erreur",
+        "montrer l'erreur", "lis l'erreur", "lire l'erreur",
+    ))
+    if not demande_affichage:
+        return False
+    sorties_executees = [str(e.get("resultat") or "") for e in (nouveaux_outils or [])
+                        if isinstance(e, dict)
+                        and e.get("outil") == "executer_programme_python"
+                        and e.get("execute") is True]
+    return any("ZeroDivisionError" in sortie for sortie in sorties_executees)
+
+
 def _execution_de_tests_prouvee(nouveaux_outils):
     """Vrai si un test a reellement tourne et a ete verifie.
 
@@ -646,7 +666,9 @@ def executer_mission(mission_id, max_etapes=10, auto_planifier=True):
                 or any(sig in rep_str for sig in SIGNES_ECHEC)
                 or theorique_sans_action
                 or (demande_action and not nouveaux_outils)
-                or _outils_en_echec(nouveaux_outils)
+                or (_outils_en_echec(nouveaux_outils) and not _erreur_python_demandee(
+                    st["objectif"], reponse, nouveaux_outils
+                ))
                 or (exige_tests and not _execution_de_tests_prouvee(nouveaux_outils))
             )
             # Sauvegarde reponse originale (peut contenir du code a extraire)

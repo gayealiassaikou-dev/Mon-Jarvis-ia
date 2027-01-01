@@ -103,7 +103,7 @@ def _authentification_active():
     hote = str(app.config.get("JARVIS_WEB_HOST", "0.0.0.0")).strip().lower()
     ecoute_locale = hote in {"localhost", "127.0.0.1", "::1"}
     acces_distant = has_request_context() and request.remote_addr not in ("127.0.0.1", "::1")
-    return False
+    return bool(_mot_de_passe_attendu()) or not ecoute_locale or acces_distant
 
 
 def _empreinte_mot_de_passe():

@@ -230,12 +230,46 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
         objectifs = analyse_securite.get("objectifs") or []
         return len(objectifs) >= 2
 
+    @staticmethod
+    def _demande_execution_explicite(commande):
+        """Repere un ordre d'execution/reexecution formule par l'utilisateur."""
+        normalisee = _normaliser_reponse(commande)
+        if re.search(
+            r"\bne\s+(?:l\s+)?(?:execute|executer|reexecute|reexecuter)\b"
+            r"(?:\s+\w+){0,3}\s+pas\b",
+            normalisee,
+        ):
+            return False
+        return bool(re.search(
+            r"\b(?:execute|executer|reexecute|reexecuter|lance|lancer|relance|relancer|"
+            r"fais tourner|fais(?:-le| le) tourner|faire tourner|demarre|demarrer|joue|jouer)\b",
+            normalisee,
+        ))
+
+    @staticmethod
+    def _ajouter_erreur_execution_python(reponse, resultats):
+        """Ajoute le resultat reel d'un script Python en echec a la reponse."""
+        for entree in reversed(resultats or []):
+            if (
+                isinstance(entree, dict)
+                and entree.get("outil") == "executer_programme_python"
+                and entree.get("execute") is True
+                and isinstance(entree.get("resultat"), str)
+                and entree["resultat"].startswith(("ECHEC :", "Erreur :"))
+            ):
+                return (
+                    str(reponse)
+                    + "\n\nRésultat réel de l'exécution Python :\n"
+                    + entree["resultat"][:3000]
+                )
+        return reponse
+
     def _planifier_si_demande_complexe(self, commande, decision):
         """Cree et planifie une mission pour une demande multi-objectifs.
 
-        Ne jamais executer la mission ici : les validations existantes
-        (mission_runner / subtask_executor) restent seules maitresses de
-        l'execution. Un echec du planificateur est signale, jamais leve ;
+        Une demande explicite d'execution lance uniquement la mission qui
+        vient d'etre creee, via ``subtask_executor`` et ses validations.
+        Sinon la mission reste en attente. Un echec du planificateur est signale, jamais leve ;
         si l'IA est indisponible, le planificateur bascule sur
         ``mission_planner._plan_local``.
         """
@@ -256,6 +290,22 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 )
                 if (objectif_existante and objectif_existante == cible
                         and existante.get("statut") in {"nouvelle", "en_cours", "bloquee"}):
+                    if (existante.get("statut") == "bloquee"
+                            and self._demande_execution_explicite(commande)):
+                        from core.mission_manager import MissionManager as _MM
+                        for tache in existante.get("sous_taches") or []:
+                            if tache.get("statut") == "bloquee":
+                                _MM().reinitialiser_sous_tache_bloquee(
+                                    existante["id"], tache["id"]
+                                )
+                        _MM().mettre_a_jour_statut(existante["id"], "en_cours")
+                        from core.subtask_executor import executer_mission as _executer
+                        resultat = _executer(existante["id"])
+                        if resultat.get("ok"):
+                            return (f"Mission {existante['id']} reprise et executee "
+                                    f"({resultat.get('etapes', 0)} etape(s)).")
+                        return (f"Mission {existante['id']} reprise avec echec "
+                                f"(statut : {resultat.get('statut')}).")
                     return (
                         f"Cette demande correspond déjà à la mission "
                         f"{existante['id']} (statut : {existante.get('statut')}). "
@@ -270,6 +320,31 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
             from core.mission_planner import planifier as _planifier
             _plan = _planifier(_mission["id"])
             if _plan.get("ok"):
+                if self._demande_execution_explicite(commande):
+                    from core.subtask_executor import executer_mission as _executer
+                    resultat = _executer(_mission["id"])
+                    if resultat.get("ok"):
+                        return (
+                            f"Mission {_mission['id']} creee, planifiee et "
+                            f"executee ({resultat.get('etapes', _plan['nb'])} "
+                            "etape(s), statut termine)."
+                        )
+                    mission_apres = _mm.obtenir_mission(_mission["id"]) or {}
+                    taches = mission_apres.get("sous_taches") or []
+                    tache_echouee = next(
+                        (t for t in taches if t.get("id") == resultat.get("echec_sur")),
+                        {},
+                    )
+                    detail = (
+                        resultat.get("erreur")
+                        or tache_echouee.get("resultat")
+                        or resultat.get("echec_sur")
+                        or resultat.get("statut")
+                    )
+                    return (
+                        f"Mission {_mission['id']} executee avec echec "
+                        f"(statut : {resultat.get('statut')}) : {detail}."
+                    )
                 return (
                     f"Mission {_mission['id']} creee et planifiee en "
                     f"{_plan['nb']} sous-taches "
@@ -1065,6 +1140,12 @@ class Jarvis(StartupMixin, VoiceLoopMixin):
                 reponse = (
                     "Je n'ai pas pu confirmer la réussite de cette action. "
                     f"Raison : {avertissement}"
+                )
+                # L'outil Python renvoie deja stdout/stderr rediges des secrets.
+                # Le resume de validation ne suffit pas a expliquer un traceback.
+                reponse = self._ajouter_erreur_execution_python(
+                    reponse,
+                    getattr(self.ai_engine, "derniers_resultats_outils", []),
                 )
 
             elif validation.get("avertissement"):

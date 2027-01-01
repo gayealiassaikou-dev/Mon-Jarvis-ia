@@ -7,7 +7,7 @@ au niveau de la chaine et au niveau de Jarvis.
 """
 import os
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from core import autonomie_jarvis, chemins
 from core.jarvis import Jarvis
@@ -177,6 +177,124 @@ class TestCheminJarvis(unittest.TestCase):
         self.assertIsNone(self.jarvis._action_en_attente)
         self.jarvis.decision_engine.decider.assert_not_called()
         self.jarvis.command_manager.traiter.assert_not_called()
+
+    def test_demande_multi_action_explicite_execute_la_nouvelle_mission(self):
+        mission = {"id": "nouvelle1"}
+        gestionnaire = Mock()
+        gestionnaire.lister_missions.return_value = []
+        gestionnaire.creer_mission.return_value = mission
+        gestionnaire.obtenir_mission.return_value = {
+            "sous_taches": [{"id": "st1", "resultat": "ValueError: mauvais calcul"}]
+        }
+        decision = {"analyse": {"resume": "creer et executer"}}
+        commande = "Crée le script puis exécute, corrige et réexécute"
+
+        with patch("core.mission_manager.MissionManager", return_value=gestionnaire), \
+             patch("core.mission_brain.comprendre", return_value={}), \
+             patch("core.mission_planner.planifier", return_value={"ok": True, "nb": 1}), \
+             patch("core.subtask_executor.executer_mission", return_value={
+                 "ok": False, "statut": "bloquee", "echec_sur": "st1"
+             }) as executer:
+            reponse = self.jarvis._planifier_si_demande_complexe(commande, decision)
+
+        executer.assert_called_once_with("nouvelle1")
+        self.assertIn("executee avec echec", reponse)
+        self.assertIn("ValueError: mauvais calcul", reponse)
+
+    def test_negation_ne_declenche_pas_execution_automatique(self):
+        self.assertFalse(Jarvis._demande_execution_explicite(
+            "Crée le script, mais ne l'exécute pas"
+        ))
+
+    def test_formulations_naturelles_de_lancement_declenchent_execution(self):
+        for commande in (
+            "Écris le script puis lance-le",
+            "Écris le script puis relance-le",
+            "Écris le script puis fais-le tourner",
+            "Écris le script puis démarre-le",
+        ):
+            with self.subTest(commande=commande):
+                self.assertTrue(Jarvis._demande_execution_explicite(commande))
+
+    def test_demande_multi_action_sans_execution_reste_en_attente(self):
+        mission = {"id": "nouvelle2"}
+        gestionnaire = Mock()
+        gestionnaire.lister_missions.return_value = []
+        gestionnaire.creer_mission.return_value = mission
+        decision = {"analyse": {"resume": "creer un fichier"}}
+
+        with patch("core.mission_manager.MissionManager", return_value=gestionnaire), \
+             patch("core.mission_brain.comprendre", return_value={}), \
+             patch("core.mission_planner.planifier", return_value={"ok": True, "nb": 2}), \
+             patch("core.subtask_executor.executer_mission") as executer:
+            reponse = self.jarvis._planifier_si_demande_complexe(
+                "Crée le fichier puis ajoute son nom au rapport", decision
+            )
+
+        executer.assert_not_called()
+        self.assertIn("statut : en attente", reponse)
+
+    def test_demande_explicite_ne_lance_pas_une_mission_existante(self):
+        commande = "Crée le script puis exécute-le"
+        gestionnaire = Mock()
+        gestionnaire.lister_missions.return_value = [{
+            "id": "ancienne1", "objectif": commande, "statut": "nouvelle"
+        }]
+        decision = {"analyse": {"resume": "creer et executer"}}
+
+        with patch("core.mission_manager.MissionManager", return_value=gestionnaire), \
+             patch("core.mission_brain.comprendre", return_value={}), \
+             patch("core.subtask_executor.executer_mission") as executer:
+            reponse = self.jarvis._planifier_si_demande_complexe(commande, decision)
+
+        gestionnaire.creer_mission.assert_not_called()
+        executer.assert_not_called()
+        self.assertIn("Aucune nouvelle mission n'a été créée", reponse)
+
+    def test_mission_bloquee_rejoue_uniquement_la_mission_identique(self):
+        commande = "Écris le script puis lance-le"
+        gestionnaire = Mock()
+        gestionnaire.lister_missions.return_value = [{
+            "id": "bloquee1", "objectif": commande, "statut": "bloquee",
+            "sous_taches": [{"id": "st1", "statut": "bloquee"}],
+        }]
+        gestionnaire.reinitialiser_sous_tache_bloquee.return_value = True
+
+        with patch("core.mission_manager.MissionManager", return_value=gestionnaire), \
+             patch("core.mission_brain.comprendre", return_value={}), \
+             patch("core.subtask_executor.executer_mission", return_value={
+                 "ok": True, "etapes": 2
+             }) as executer:
+            reponse = self.jarvis._planifier_si_demande_complexe(commande, {})
+
+        gestionnaire.reinitialiser_sous_tache_bloquee.assert_called_once_with("bloquee1", "st1")
+        gestionnaire.mettre_a_jour_statut.assert_called_once_with("bloquee1", "en_cours")
+        executer.assert_called_once_with("bloquee1")
+        gestionnaire.creer_mission.assert_not_called()
+        self.assertIn("reprise et executee", reponse)
+
+    def test_erreur_python_est_restituee_dans_reponse_autonome(self):
+        message = autonomie_jarvis._message_mission({
+            "statut": "bloque",
+            "etape": "analyse",
+            "details": {"erreur": "Traceback (most recent call last):\nValueError: boom"},
+        }, "demo")
+
+        self.assertIn("Traceback (most recent call last)", message)
+        self.assertIn("ValueError: boom", message)
+
+    def test_erreur_python_reelle_est_ajoutee_a_la_reponse(self):
+        resultat = {
+            "outil": "executer_programme_python",
+            "execute": True,
+            "resultat": "ECHEC : code 1\nTraceback ...\nNameError: nom absent",
+        }
+        reponse = Jarvis._ajouter_erreur_execution_python(
+            "Je n'ai pas pu confirmer la réussite.", [resultat]
+        )
+
+        self.assertIn("Traceback ...", reponse)
+        self.assertIn("NameError: nom absent", reponse)
 
 
 if __name__ == "__main__":

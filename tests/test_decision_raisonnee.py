@@ -163,7 +163,7 @@ class TestPlanificationSansMotPlanifie(unittest.TestCase):
         jarvis.decision_engine.decider.return_value = decision
         return jarvis
 
-    def test_demande_complexe_cree_un_plan_sans_mot_planifie(self):
+    def test_demande_complexe_avec_lancement_execute_la_mission(self):
         from core.mission_manager import MissionManager
 
         jarvis = self._jarvis(DECISION_COMPLEXE)
@@ -174,13 +174,15 @@ class TestPlanificationSansMotPlanifie(unittest.TestCase):
         ), patch(
             "core.mission_planner._appeler_llm",
             side_effect=RuntimeError("hors ligne"),
+        ), patch(
+            "core.subtask_executor.executer_mission",
+            return_value={"ok": True, "etapes": 3, "statut": "terminee"},
         ):
             reponse = jarvis.traiter_commande(
                 DEMANDE_COMPLEXE, retourner_reponse=True
             )
 
-        self.assertIn("planifiee en", reponse)
-        self.assertIn("source : local", reponse)
+        self.assertIn("executee", reponse)
         self.assertNotIn("planifie ", DEMANDE_COMPLEXE.casefold())
 
         missions = MissionManager().lister_missions()
